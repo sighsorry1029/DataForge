@@ -12,6 +12,17 @@ internal static class DomainChecks
         const BindingFlags members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         int checks = 0;
         void Assert(bool value, string reason) { if (!value) throw new InvalidOperationException(reason); checks++; }
+        // A disconnect cancels network work, but live textures still count against the world budget.
+        Type icons = mod.GetType("DataForge.DataForgeIconSync", true)!;
+        var missingIcons = (System.Collections.Generic.HashSet<string>)icons.GetField("MissingRemoteHashes", members)!.GetValue(null)!;
+        var activeTextures = (System.Collections.Generic.HashSet<string>)icons.GetField("ActivatedRemoteHashes", members)!.GetValue(null)!;
+        missingIcons.Add("in-flight");
+        activeTextures.Add("live-texture");
+        icons.GetMethod("OnWorldShutdown", members)!.Invoke(null, null);
+        Assert(missingIcons.Count == 0 && activeTextures.Contains("live-texture"), "Disconnect lost track of texture lifetime or retained pending icons");
+        icons.GetMethod("OnIconResourcesReleased", members)!.Invoke(null, null);
+        Assert(activeTextures.Count == 0, "Released textures still count against the world budget");
+
         Type manager = mod.GetType("DataForge.RecipeOverrideManager", true)!;
         Type requirement = manager.GetNestedType("RequirementDefinition", members)!;
         // Construct the merged YAML codec with the actual converter without running

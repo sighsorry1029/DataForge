@@ -56,7 +56,6 @@ internal static class DataForgeIconSync
     private static DataForgeIconManifest? ServerManifest;
     private static DataForgeIconManifest? PendingRemoteManifest;
     private static bool ClientApplyPending;
-    private static bool RemoteManifestReceived;
     private static bool RemoteManifestAuthorityObserved;
     private static DateTime ClientApplyNotBeforeUtc;
     private static string? CurrentRemoteRevision;
@@ -122,7 +121,7 @@ internal static class DataForgeIconSync
         peer.m_rpc.Register<ZPackage>(ChunkRpcName, OnIconChunkReceived);
         if (!net.IsServer() && peer.m_server)
         {
-            ResetRemoteSession();
+            ResetNetworkState();
         }
     }
 
@@ -136,13 +135,13 @@ internal static class DataForgeIconSync
         OutboundByPeer.Remove(peer.m_rpc);
         if (peer.m_server)
         {
-            ResetRemoteSession();
+            ResetNetworkState();
         }
     }
 
     internal static void OnWorldShutdown()
     {
-        ResetRemoteSession();
+        ResetNetworkState();
     }
 
     internal static void Update()
@@ -405,12 +404,6 @@ internal static class DataForgeIconSync
             return;
         }
 
-        if (PendingRemoteManifest != null &&
-            string.Equals(PendingRemoteManifest.Revision, manifest.Revision, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
         if (string.Equals(CurrentRemoteRevision, manifest.Revision, StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -421,16 +414,10 @@ internal static class DataForgeIconSync
 
     private static void StageRemoteManifest(DataForgeIconManifest manifest)
     {
-        bool firstAuthoritativeManifest = !RemoteManifestReceived;
-        RemoteManifestReceived = true;
+        bool firstAuthoritativeManifest = CurrentRemoteRevision == null;
         CurrentRemoteRevision = manifest.Revision;
+        ClearPendingRemoteManifest();
         PendingRemoteManifest = manifest;
-        PendingRemoteEntriesByHash.Clear();
-        MissingRemoteHashes.Clear();
-        RequestedRemoteHashes.Clear();
-        IncomingByHash.Clear();
-        RemoteInstallFailuresByHash.Clear();
-        RemoteRequestAttemptsByHash.Clear();
 
         foreach (DataForgeIconManifestEntry entry in manifest.Entries)
         {
@@ -1009,6 +996,13 @@ internal static class DataForgeIconSync
 
         string revision = PendingRemoteManifest.Revision;
         int entryCount = PendingRemoteManifest.Entries.Count;
+        ClearPendingRemoteManifest();
+        PruneDiskCache();
+        DataForgePlugin.Log.LogInfo($"Synchronized icon manifest {revision} is ready ({entryCount} icon name(s)).");
+    }
+
+    private static void ClearPendingRemoteManifest()
+    {
         PendingRemoteManifest = null;
         PendingRemoteEntriesByHash.Clear();
         MissingRemoteHashes.Clear();
@@ -1016,8 +1010,6 @@ internal static class DataForgeIconSync
         IncomingByHash.Clear();
         RemoteInstallFailuresByHash.Clear();
         RemoteRequestAttemptsByHash.Clear();
-        PruneDiskCache();
-        DataForgePlugin.Log.LogInfo($"Synchronized icon manifest {revision} is ready ({entryCount} icon name(s)).");
     }
 
     private static void NotifySyncedIconsChanged()
@@ -1243,11 +1235,6 @@ internal static class DataForgeIconSync
         }
     }
 
-    private static void ResetRemoteSession()
-    {
-        ResetNetworkState();
-    }
-
     private static void ResetActivatedRemoteIconBudget()
     {
         ActivatedRemoteHashes.Clear();
@@ -1259,19 +1246,12 @@ internal static class DataForgeIconSync
     {
         OutboundByPeer.Clear();
         OutboundPeerSnapshot.Clear();
-        PendingRemoteManifest = null;
-        PendingRemoteEntriesByHash.Clear();
-        MissingRemoteHashes.Clear();
-        RequestedRemoteHashes.Clear();
-        IncomingByHash.Clear();
+        ClearPendingRemoteManifest();
         PendingChangedNames.Clear();
         ClientApplyPending = false;
         ClientApplyNotBeforeUtc = default;
-        RemoteManifestReceived = false;
         RemoteManifestAuthorityObserved = false;
         CurrentRemoteRevision = null;
-        RemoteInstallFailuresByHash.Clear();
-        RemoteRequestAttemptsByHash.Clear();
         ActiveRemoteEntriesByName.Clear();
     }
 
