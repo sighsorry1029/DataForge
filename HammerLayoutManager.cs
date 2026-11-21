@@ -19,8 +19,6 @@ internal static partial class PieceOverrideManager
     internal static string LayoutPieceName(Piece piece) => GetPrefabName(piece.gameObject);
     internal static string LayoutToolName(PieceTable table) => GetFriendlyPieceTableName(table);
 
-    private static AutomaticHammerLayout? automaticLayout;
-
     private static IReadOnlyList<GameObject> OriginalLayoutPieces(PieceTable table) =>
         PieceTableOrderBaselines.TryGetValue(table, out var original) ? original : table.m_pieces ?? new List<GameObject>();
 

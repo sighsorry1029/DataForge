@@ -104,6 +104,8 @@ internal static partial class PieceOverrideManager
     private static bool ObjectDbReady;
     private static bool PieceTablesReady;
     private static bool PieceTableMembershipWasApplied;
+    // Null until the automatic layout runs. Zero still means merge mode was active.
+    private static int? automaticHammerGroupCount;
     private static bool PieceCategoryConfigurationWasApplied;
     private static bool? ApiPieceOverridesEnabled;
     private static bool CraftingStationTopologyChanged;
@@ -248,7 +250,7 @@ internal static partial class PieceOverrideManager
         bool hasActivePieceCategoryConfiguration =
             autoMerge || (pieceOverridesEnabled && activePieceCategoryConfiguration.Layout.Tools.Count > 0);
 
-        bool mergeModeChanged = autoMerge != (automaticLayout != null);
+        bool mergeModeChanged = autoMerge != automaticHammerGroupCount.HasValue;
         bool pieceCategoryConfigurationNeedsApply =
             mergeModeChanged ||
             pieceCategoryConfigurationVersion != AppliedPieceCategoryConfigurationVersion ||
@@ -360,7 +362,7 @@ internal static partial class PieceOverrideManager
         PieceTableMembershipWasApplied =
             hasActivePieceTableAssignments ||
             hasActiveRemovedPieces ||
-            hasActivePieceCategoryMoves || automaticLayout?.Groups.Count > 0;
+            hasActivePieceCategoryMoves || automaticHammerGroupCount > 0;
         PieceCategoryConfigurationWasApplied = hasActivePieceCategoryConfiguration;
         AppliedPieceCategoryConfigurationVersion = pieceCategoryConfigurationVersion;
         HammerLayoutView.RefreshOpenMenu();
@@ -640,7 +642,7 @@ internal static partial class PieceOverrideManager
         layoutProvidersReady = layoutApplyDeferred = false;
         knownLayoutRows = null;
         usageTags = null;
-        automaticLayout = null;
+        automaticHammerGroupCount = null;
         ResetPieceCategoryRegistry();
         GameDataReady = false;
         ObjectDbReady = false;
@@ -3579,7 +3581,7 @@ internal static partial class PieceOverrideManager
         }
 
         var sources = autoMerge ? FindAutomaticHammerSources() : null;
-        automaticLayout = null;
+        automaticHammerGroupCount = null;
         List<PendingPieceCategoryMove> pendingCategoryMoves = ResolvePieceCategoryMoveTables(pieceCategoryMoves);
         bool shouldTouchPieceTables = sources != null ||
             pieceTableAssignments.Count > 0 ||
@@ -3612,10 +3614,11 @@ internal static partial class PieceOverrideManager
         List<ResolvedPieceCategoryMove> appliedCategoryMoves = new();
         if (sources != null)
         {
-            automaticLayout = new AutomaticHammerLayout(sources);
+            var layout = new AutomaticHammerLayout(sources);
+            automaticHammerGroupCount = layout.Groups.Count;
             // Reserve explicitly named source tools/groups first. Then manual moves
             // out of Hammer see the same integrated membership as the editor.
-            var defaults = automaticLayout.UnclaimedGroups(pendingCategoryMoves);
+            var defaults = layout.UnclaimedGroups(pendingCategoryMoves);
             appliedCategoryMoves.AddRange(ApplyPieceCategoryMoves(defaults, affectedTables, pieceTableAssignments));
         }
         appliedCategoryMoves.AddRange(ApplyPieceCategoryMoves(ExpandImportCategories(pendingCategoryMoves),
@@ -3753,7 +3756,7 @@ internal static partial class PieceOverrideManager
         // A prefab shared with another tool also shares its category and usage flags.
         // Whole-tool imports may move that registration, but must preserve the other tool's filters.
         var shared = new HashSet<GameObject>();
-        if (moves.Count > 0 && (automaticLayout != null || moves.Any(m => m.ImportCategory.HasValue)))
+        if (moves.Count > 0 && (automaticHammerGroupCount.HasValue || moves.Any(m => m.ImportCategory.HasValue)))
         {
             var seen = new HashSet<GameObject>();
             foreach (var table in GetAllPieceTables(includeIgnored: true))
@@ -3795,7 +3798,7 @@ internal static partial class PieceOverrideManager
                 continue;
             }
 
-            bool sourceOnly = move.ImportCategory.HasValue || automaticLayout != null;
+            bool sourceOnly = move.ImportCategory.HasValue || automaticHammerGroupCount.HasValue;
             IReadOnlyCollection<PieceTable> moveFrom = sourceOnly ? new[] { move.Source } : affectedTables;
             List<Piece> movedPieces = new();
             foreach (GameObject piecePrefab in matchingPieces)
