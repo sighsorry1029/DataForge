@@ -20,7 +20,7 @@ internal static class DataForgeConsoleCommands
         "recipe",
         "effect",
         "piece",
-        "pieceCategory",
+        "hammerLayout",
         "material",
         "all"
     };
@@ -49,7 +49,7 @@ internal static class DataForgeConsoleCommands
             onlyAdmin: true);
         new Terminal.ConsoleCommand(
             WriteReferenceCommandName,
-            "Regenerate DataForge compact reference files. Usage: dataforge:refer [item|recipe|effect|piece|pieceCategory|material|all]",
+            "Regenerate DataForge compact reference files. Usage: dataforge:refer [item|recipe|effect|piece|hammerLayout|material|all]",
             WriteReferenceFiles,
             optionsFetcher: GetReferenceTabOptions,
             onlyServer: true,
@@ -138,7 +138,7 @@ internal static class DataForgeConsoleCommands
                 WriteReferenceResult(args, "recipe", RecipeOverrideManager.TryRegenerateReferenceFile);
                 WriteReferenceResult(args, "effect", StatusEffectOverrideManager.TryRegenerateReferenceFile);
                 WriteReferenceResult(args, "piece", PieceOverrideManager.TryRegenerateReferenceFile);
-                WriteReferenceResult(args, "piece category", PieceOverrideManager.TryRegeneratePieceCategoryReferenceFile);
+                WriteReferenceResult(args, "hammer layout", PieceOverrideManager.TryRegeneratePieceCategoryReferenceFile);
                 WriteReferenceResult(args, "material", MaterialReferenceWriter.TryRegenerateReferenceFile);
                 return;
             case "item":
@@ -157,18 +157,15 @@ internal static class DataForgeConsoleCommands
             case "pieces":
                 WriteReferenceResult(args, "piece", PieceOverrideManager.TryRegenerateReferenceFile);
                 return;
-            case "piececategory":
-            case "piece-category":
-            case "category":
-            case "categories":
-                WriteReferenceResult(args, "piece category", PieceOverrideManager.TryRegeneratePieceCategoryReferenceFile);
+            case "hammerlayout":
+                WriteReferenceResult(args, "hammer layout", PieceOverrideManager.TryRegeneratePieceCategoryReferenceFile);
                 return;
             case "material":
             case "materials":
                 WriteReferenceResult(args, "material", MaterialReferenceWriter.TryRegenerateReferenceFile);
                 return;
             default:
-                args.Context?.AddString($"Syntax: {WriteReferenceCommandName} [item|recipe|effect|piece|pieceCategory|material|all]");
+                args.Context?.AddString($"Syntax: {WriteReferenceCommandName} [item|recipe|effect|piece|hammerLayout|material|all]");
                 return;
         }
     }

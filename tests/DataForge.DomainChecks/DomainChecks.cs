@@ -214,6 +214,13 @@ internal static class DomainChecks
         Assert(frostType.GetProperty("SlowMultipliers", members) == null, "Removed Frost field remains in schema");
         Assert(Rejected("slowMultipliers:\n- Weak: 1.5", frostType), "Removed Frost YAML remains accepted");
         Type pieceEntry = mod.GetType("DataForge.PieceOverrideManager+PieceEntry", true)!;
+        object oldPiece = Read("piece: woodwall\nsortOrder: 5\nhealth: 250\ncategory: Furniture", pieceEntry);
+        string pieceYaml = Write(oldPiece);
+        Assert(!pieceYaml.Contains("sortOrder") && pieceYaml.Contains("health: 250") && pieceYaml.Contains("category: Furniture"),
+            "A retired piece sortOrder must be discarded while preserving the remaining overrides for sync");
+        Assert(Rejected("piece: woodwall\nsortOrdr: 5", pieceEntry) &&
+               Rejected("piece: woodwall\ncookingStation: {sortOrder: 5}", pieceEntry),
+            "Only the exact top-level piece sortOrder is retired");
         Type stationType = mod.GetType("DataForge.PieceOverrideManager+CookingStationDefinition", true)!;
         foreach (string removed in new[] { "CanOvercookItems", "UseFuelWhileEmpty", "Skill", "RecordCrafter" })
             Assert(stationType.GetProperty(removed, members) == null, "Removed cookingStation field remains in schema: " + removed);

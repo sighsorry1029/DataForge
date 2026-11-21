@@ -722,6 +722,23 @@ internal static class RecipeOverrideManager
         }
     }
 
+    internal static HashSet<string> GetRegisteredCraftableItemNames()
+    {
+        var items = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var recipe in ObjectDB.instance.m_recipes)
+        {
+            if (!recipe || IsCreatedRecipe(recipe)) continue;
+            if (RecipeSlotsByObject.TryGetValue(recipe, out var slot) && RuntimeAppliedRecipeSlots.Contains(slot))
+            {
+                if (slot.BaselineEnabled && slot.Baseline.NoCraftOnlyUpgrade != true && !string.IsNullOrEmpty(slot.Baseline.Item))
+                    items.Add(slot.Baseline.Item!);
+            }
+            else if (recipe.m_enabled && !recipe.m_noCraftOnlyUpgrade && recipe.m_item)
+                items.Add(GetItemName(recipe.m_item));
+        }
+        return items;
+    }
+
     private static int SynchronizeRecipeSlots()
     {
         if (ObjectDB.instance == null)

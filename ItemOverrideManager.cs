@@ -245,7 +245,7 @@ internal static class ItemOverrideManager
             CaptureBaselinesForItemsIfNeeded(applyItemKeys);
         }
 
-        ApplyToItemPrefabs(entriesByItem, applyItemKeys);
+        bool itemNamesChanged = ApplyToItemPrefabs(entriesByItem, applyItemKeys);
         RepairDropPrefabs(applyItemKeys);
         bool shouldRefreshExistingItems = ShouldRefreshExistingItems(entriesByItem, shouldApplyAllItems);
         if (shouldRefreshExistingItems)
@@ -281,6 +281,8 @@ internal static class ItemOverrideManager
                     $"Could not refresh recipe definitions after item clone changes: {ex.Message}");
             }
         }
+        if ((itemNamesChanged || cloneSetChanged) && SearsCatalogCompatibility.InvalidateSearch())
+            DataForgeLifecycleStep.Run("build menu search refresh", HammerLayoutView.RefreshOpenMenu);
         VneiRefreshManager.RequestRefresh(DomainName);
         // Configured intent is distinct from the world-pinned clone definitions
         // retained above for networking. Report live clone ownership separately.
@@ -1889,7 +1891,7 @@ internal static class ItemOverrideManager
         }
     }
 
-    private static void ApplyToItemPrefabs(
+    private static bool ApplyToItemPrefabs(
         Dictionary<string, List<ItemEntry>> entriesByItem,
         HashSet<string>? itemKeys = null)
     {
@@ -1897,10 +1899,13 @@ internal static class ItemOverrideManager
             ? GetItemDrops()
             : GetItemDrops(itemKeys);
 
+        bool namesChanged = false;
         foreach ((string prefabName, ItemDrop itemDrop) in itemDrops)
         {
             bool hasEntries = entriesByItem.TryGetValue(prefabName, out List<ItemEntry> entries);
             bool shouldRestoreRuntimeState = hasEntries || RuntimeAppliedItemKeys.Contains(prefabName);
+            bool checkName = shouldRestoreRuntimeState && !namesChanged && SearsCatalogCompatibility.SearchAvailable;
+            string? previousName = checkName ? SearchName(itemDrop) : null;
 
             if (shouldRestoreRuntimeState)
             {
@@ -1919,28 +1924,27 @@ internal static class ItemOverrideManager
                 {
                     RestoreGlobalItemMultiplierFields(itemDrop.m_itemData.m_shared, disabledBaseline.GlobalMultiplier);
                 }
-
-                continue;
             }
-
-            if (Baselines.TryGetValue(prefabName, out ItemBaseline? multiplierBaseline))
+            else
             {
-                ApplyGlobalItemMultipliers(itemDrop.m_itemData.m_shared, multiplierBaseline.GlobalMultiplier);
-            }
+                if (Baselines.TryGetValue(prefabName, out ItemBaseline? multiplierBaseline))
+                    ApplyGlobalItemMultipliers(itemDrop.m_itemData.m_shared, multiplierBaseline.GlobalMultiplier);
 
-            if (!hasEntries)
-            {
-                continue;
-            }
-
-            foreach (ItemEntry entry in entries)
-            {
-                using (DataForgeLogContext.Push(entry.LogContext))
+                if (hasEntries)
                 {
-                    ApplyDefinition(itemDrop, entry.ToDefinition());
+                    foreach (ItemEntry entry in entries)
+                    {
+                        using (DataForgeLogContext.Push(entry.LogContext))
+                            ApplyDefinition(itemDrop, entry.ToDefinition());
+                    }
                 }
             }
+
+            if (checkName && previousName != SearchName(itemDrop)) namesChanged = true;
         }
+        return namesChanged;
+
+        static string? SearchName(ItemDrop item) => item.m_itemData?.m_shared?.m_name;
     }
 
     private static IEnumerable<(string PrefabName, ItemDrop ItemDrop)> GetItemDrops(IEnumerable<string> prefabNames)

@@ -15,6 +15,7 @@ AppDomain.CurrentDomain.AssemblyResolve += (_, request) =>
     }
     return null;
 };
+HammerLayoutChecks.Run(Assembly.LoadFrom(modPath));
 DomainChecks.Run(Assembly.LoadFrom(modPath), Assembly.LoadFrom(Path.Combine(managed, "assembly_valheim.dll")));
 if (args.Length > 4)
     OptionalModChecks.Run(Assembly.LoadFrom(modPath), Assembly.LoadFrom(Path.Combine(managed, "assembly_valheim.dll")),

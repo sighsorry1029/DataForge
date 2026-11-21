@@ -15,19 +15,18 @@ using static DataForge.DataForgeValue;
 
 namespace DataForge;
 
-internal static class PieceOverrideManager
+internal static partial class PieceOverrideManager
 {
     private const string DomainName = "pieces";
     private const string ReferenceFileName = "pieces.reference.yml";
     private const string FullScaffoldFileName = "pieces.full.yml";
-    private const string PieceCategoryFileName = "pieceCategory.yml";
-    private const string PieceCategoryReferenceFileName = "pieceCategory.reference.yml";
+    private const string PieceCategoryReferenceFileName = "hammerLayout.reference.yml";
     private const string SyncedPayloadKey = "pieces";
-    private const string PieceCategorySyncedPayloadKey = "pieceCategories";
+    private const string PieceCategorySyncedPayloadKey = "hammerLayoutFull";
     private const string HammerPrefabName = "Hammer";
     private const int HammerAvailabilityRefreshAttemptLimit = 3;
     private const long ReloadDelayTicks = TimeSpan.TicksPerSecond;
-    private const int DefaultPieceSortOrder = 100;
+    private const int TableLabelPriority = 200;
     private const string HomesteadPluginGuid = "sighsorry.Homestead";
     private const string HomesteadCategoryName = "Homestead";
     private static readonly AccessTools.FieldRef<Smelter, bool> SmelterNoSourceConversion =
@@ -98,12 +97,12 @@ internal static class PieceOverrideManager
     private static CustomSyncedValue<string>? SyncedPieceCategoryPayload;
     private static string? LastAppliedSyncedPayload;
     private static string? LastAppliedPieceCategorySyncedPayload;
+    private static bool pendingSyncedLayout;
     private static FileSystemWatcher? Watcher;
     private static DataForgeFileWatcher.DebouncedAction? ReloadDebouncer;
     private static bool GameDataReady;
     private static bool ObjectDbReady;
     private static bool PieceTablesReady;
-    private static bool PieceTableSortWasApplied;
     private static bool PieceTableMembershipWasApplied;
     private static bool PieceCategoryConfigurationWasApplied;
     private static bool? ApiPieceOverridesEnabled;
@@ -121,12 +120,14 @@ internal static class PieceOverrideManager
     {
         SyncedPayload = new CustomSyncedValue<string>(configSync, SyncedPayloadKey, "");
         SyncedPayload.ValueChanged += OnSyncedPayloadChanged;
-        SyncedPieceCategoryPayload = new CustomSyncedValue<string>(configSync, PieceCategorySyncedPayloadKey, "");
+        SyncedPieceCategoryPayload = new CustomSyncedValue<string>(configSync, PieceCategorySyncedPayloadKey, SerializePieceCategoryConfiguration(EmptyLayout));
         SyncedPieceCategoryPayload.ValueChanged += OnSyncedPieceCategoryPayloadChanged;
     }
 
     internal static void Dispose()
     {
+        knownLayoutRows = null;
+        usageTags = null;
         if (SyncedPayload != null)
         {
             SyncedPayload.ValueChanged -= OnSyncedPayloadChanged;
@@ -172,31 +173,33 @@ internal static class PieceOverrideManager
         if (!DataForgePlugin.UsesLocalAuthorityFiles)
         {
             ApplySyncedPayload(SyncedPayload?.Value ?? "");
-            ApplySyncedPieceCategoryPayload(SyncedPieceCategoryPayload?.Value ?? "");
+            OnSyncedPieceCategoryPayloadChanged();
             return;
         }
 
         EnsureConfigDirectoryAndDefaultOverride();
-        if (!TryLoadEntriesFromDisk(out List<PieceEntry> entries))
+        if (TryLoadEntriesFromDisk(out List<PieceEntry> entries))
         {
-            return;
+            lock (StateLock) SetActiveEntries(entries);
+            PublishPayload(SerializeEntries(entries));
         }
-
-        if (!TryLoadPieceCategoryConfigurationFromDisk(out PieceCategoryConfiguration pieceCategoryConfiguration))
-        {
-            return;
-        }
-
-        lock (StateLock)
-        {
-            SetActiveEntries(entries);
-            SetActivePieceCategoryConfiguration(pieceCategoryConfiguration);
-        }
-
-        PublishPayload(SerializeEntries(entries));
-        PublishPieceCategoryPayload(SerializePieceCategoryConfiguration(pieceCategoryConfiguration));
+        LoadAndPublishSelectedLayout();
         ApplyCurrentConfiguration();
-        DataForgeLifecycleStep.Run("piece category generated-artifact write", WritePieceCategoryReferenceArtifact);
+    }
+
+    internal static void ReloadSelectedHammerLayout()
+    {
+        if (!DataForgePlugin.UsesLocalAuthorityFiles || SyncedPieceCategoryPayload == null) return;
+        EnsureConfigDirectoryAndDefaultOverride();
+        LoadAndPublishSelectedLayout();
+        ApplyCurrentConfiguration();
+    }
+
+    private static void LoadAndPublishSelectedLayout()
+    {
+        if (!CanBuildPieceCategoryReferenceArtifact() || DataForgeWorldLifecycle.IsShuttingDown) return;
+        try { WritePieceCategoryReferenceArtifactCore(); }
+        catch (Exception ex) { DataForgePlugin.Log.LogError($"Could not update hammer layouts. Keeping the last valid layout. {ex.Message}"); }
     }
 
     internal static void ApplyCurrentConfiguration()
@@ -213,14 +216,22 @@ internal static class PieceOverrideManager
         }
 
         bool pieceOverridesEnabled = DataForgePlugin.PieceOverridesEnabled;
+        bool autoMerge;
         List<PieceEntry> activeEntries;
         PieceCategoryConfiguration activePieceCategoryConfiguration;
         HashSet<string>? changedPieceKeys;
         int pieceCategoryConfigurationVersion;
         lock (StateLock)
         {
+            activePieceCategoryConfiguration = EffectiveLayout;
+            autoMerge = pieceOverridesEnabled && activePieceCategoryConfiguration.AutoMerge;
+            if (!layoutProvidersReady && pieceOverridesEnabled && (autoMerge || activePieceCategoryConfiguration.Layout.Tools.Count != 0 ||
+                ActiveEntries.Any(e => e.Override && (e.Remove || e.PieceTable != null))))
+            {
+                layoutApplyDeferred = true;
+                return;
+            }
             activeEntries = ActiveEntries.ToList();
-            activePieceCategoryConfiguration = ActivePieceCategoryConfiguration;
             changedPieceKeys = EntryChanges.ConsumeChangedKeys();
             pieceCategoryConfigurationVersion = PieceCategoryConfigurationVersion;
         }
@@ -229,16 +240,17 @@ internal static class PieceOverrideManager
             ? BuildActiveRuntimeEntriesByPiece(activeEntries)
             : new Dictionary<string, List<PieceEntry>>(StringComparer.OrdinalIgnoreCase);
         bool hasActiveRuntimeDefinitions = activeRuntimeEntriesByPiece.Count > 0;
-        Dictionary<string, int> activeSortOrders = GetActiveSortOrders(activeEntries, pieceOverridesEnabled);
         Dictionary<string, PieceTableAssignment> activePieceTableAssignments =
             GetActivePieceTableAssignments(activeEntries, pieceOverridesEnabled);
         HashSet<string> activeRemovedPieces = GetActiveRemovedPieces(activeEntries, pieceOverridesEnabled);
         List<PieceCategoryMoveRule> activePieceCategoryMoves =
             GetActivePieceCategoryMoves(activePieceCategoryConfiguration, pieceOverridesEnabled);
         bool hasActivePieceCategoryConfiguration =
-            pieceOverridesEnabled && activePieceCategoryConfiguration.Tables.Count > 0;
+            autoMerge || (pieceOverridesEnabled && activePieceCategoryConfiguration.Layout.Tools.Count > 0);
 
+        bool mergeModeChanged = autoMerge != (automaticLayout != null);
         bool pieceCategoryConfigurationNeedsApply =
+            mergeModeChanged ||
             pieceCategoryConfigurationVersion != AppliedPieceCategoryConfigurationVersion ||
             hasActivePieceCategoryConfiguration != PieceCategoryConfigurationWasApplied;
         bool apiEnabledStateChanged = ApiPieceOverridesEnabled != pieceOverridesEnabled;
@@ -254,17 +266,14 @@ internal static class PieceOverrideManager
         string[] configuredOverrideKeys = pieceOverridesEnabled
             ? activeEntries.Where(entry => entry.Override).Select(entry => entry.Piece).ToArray()
             : Array.Empty<string>();
-        bool hasActiveSortOrders = activeSortOrders.Count > 0;
         bool hasActivePieceTableAssignments = activePieceTableAssignments.Count > 0;
         bool hasActiveRemovedPieces = activeRemovedPieces.Count > 0;
         bool hasActivePieceCategoryMoves = activePieceCategoryMoves.Count > 0;
         if (!hasActiveRuntimeDefinitions &&
-            !hasActiveSortOrders &&
             !hasActivePieceTableAssignments &&
             !hasActiveRemovedPieces &&
             !hasActivePieceCategoryConfiguration &&
             RuntimeAppliedPieceKeys.Count == 0 &&
-            !PieceTableSortWasApplied &&
             !PieceTableMembershipWasApplied &&
             !PieceCategoryConfigurationWasApplied)
         {
@@ -293,7 +302,6 @@ internal static class PieceOverrideManager
                 : activeEntries.Select(entry => entry.Piece).Concat(RuntimeAppliedPieceKeys),
             // Table/category changes can move or hide pieces not named in pieces.yml.
             fullRefresh: changedPieceKeys == null || pieceCategoryConfigurationNeedsApply || apiEnabledStateChanged ||
-                         hasActiveSortOrders || PieceTableSortWasApplied ||
                          hasActivePieceTableAssignments || hasActiveRemovedPieces ||
                          hasActivePieceCategoryMoves || PieceTableMembershipWasApplied);
         PieceTableCategoryGuard.RestoreTemporarilyPrunedCategories();
@@ -307,14 +315,15 @@ internal static class PieceOverrideManager
         if (shouldTouchRuntime)
         {
             CaptureBaselinesForPiecesIfNeeded(runtimePieceKeys);
-            ApplyToPrefabDefinitions(activeRuntimeEntriesByPiece, pieceOverridesEnabled, runtimePieceKeys);
+            if (ApplyToPrefabDefinitions(activeRuntimeEntriesByPiece, pieceOverridesEnabled, runtimePieceKeys))
+                SearsCatalogCompatibility.InvalidateSearch();
         }
 
         List<ResolvedPieceCategoryMove> appliedPieceCategoryMoves = ApplyPieceTableStructure(
             activePieceTableAssignments,
-            activeSortOrders,
             activeRemovedPieces,
-            activePieceCategoryMoves);
+            activePieceCategoryMoves,
+            autoMerge);
 
         if (shouldTouchRuntime)
         {
@@ -348,19 +357,18 @@ internal static class PieceOverrideManager
         {
             RuntimeAppliedPieceKeys.Add(key);
         }
-        PieceTableSortWasApplied = hasActiveSortOrders;
         PieceTableMembershipWasApplied =
             hasActivePieceTableAssignments ||
             hasActiveRemovedPieces ||
-            hasActivePieceCategoryMoves;
+            hasActivePieceCategoryMoves || automaticLayout?.Groups.Count > 0;
         PieceCategoryConfigurationWasApplied = hasActivePieceCategoryConfiguration;
         AppliedPieceCategoryConfigurationVersion = pieceCategoryConfigurationVersion;
+        HammerLayoutView.RefreshOpenMenu();
         CaptureExpectedHammerCategories(
             activeEntries,
             pieceOverridesEnabled,
             activeRemovedPieces,
             appliedPieceCategoryMoves);
-        DataForgeLifecycleStep.Run("piece category generated-artifact write", WritePieceCategoryReferenceArtifact);
         VneiRefreshManager.RequestRefresh(DomainName);
         apiApply.Complete(configuredOverrideKeys);
         ApiPieceOverridesEnabled = pieceOverridesEnabled;
@@ -383,7 +391,7 @@ internal static class PieceOverrideManager
                         tableConfiguration.Key,
                         out string? tableContext)
                         ? tableContext
-                        : PieceCategoryFileName;
+                        : LayoutFileName(configuration.AutoMerge);
                     ReportPieceCategoryConfigurationIssue(
                         $"table:{tableConfiguration.Key}",
                         $"{context}: Unknown piece table '{tableConfiguration.Key}'.");
@@ -396,7 +404,7 @@ internal static class PieceOverrideManager
                         tableConfiguration.Key,
                         out string? tableContext)
                         ? tableContext
-                        : PieceCategoryFileName;
+                        : LayoutFileName(configuration.AutoMerge);
                     ReportPieceCategoryConfigurationIssue(
                         $"duplicate-table:{tableConfiguration.Key}:{RuntimeHelpers.GetHashCode(pieceTable)}",
                         $"{context}: Piece table '{tableConfiguration.Key}' resolves to a piece table already configured by another section.");
@@ -437,6 +445,7 @@ internal static class PieceOverrideManager
                     categories.Add(new PieceTableCategoryGuard.ConfiguredCategory(category, label));
                 }
 
+                CaptureCategoryReference(pieceTable);
                 configuredOrders[pieceTable] = categories;
             }
         }
@@ -456,7 +465,6 @@ internal static class PieceOverrideManager
     {
         if (!DataForgePlugin.IsRemoteServerClient ||
             RuntimeAppliedPieceKeys.Count > 0 ||
-            PieceTableSortWasApplied ||
             PieceTableMembershipWasApplied ||
             PieceCategoryConfigurationWasApplied)
         {
@@ -465,7 +473,8 @@ internal static class PieceOverrideManager
 
         lock (StateLock)
         {
-            return ActiveEntries.Count == 0 && ActivePieceCategoryConfiguration.Tables.Count == 0;
+            var layout = EffectiveLayout;
+            return !layout.AutoMerge && ActiveEntries.Count == 0 && layout.Layout.Tools.Count == 0;
         }
     }
 
@@ -521,6 +530,8 @@ internal static class PieceOverrideManager
 
         Piece? previousPiece = previousPrefab.GetComponent<Piece>();
         Piece? replacementPiece = replacementPrefab.GetComponent<Piece>();
+        if (previousPiece && replacementPiece)
+            (usageTags ??= new PieceManagerUsageTags()).OnPrefabReplaced(previousPrefab, replacementPrefab);
 
         foreach (Piece piece in Resources.FindObjectsOfTypeAll<Piece>())
         {
@@ -592,6 +603,7 @@ internal static class PieceOverrideManager
         }
 
         ApplyCurrentConfiguration();
+        DataForgeLifecycleStep.Run("updated hammer registrations", WritePieceCategoryReferenceArtifact);
     }
 
     private static void ReplacePrefabReferences(
@@ -624,6 +636,11 @@ internal static class PieceOverrideManager
         cleanupSucceeded &= prefabRestoreSucceeded;
         cleanupSucceeded &= RunWorldShutdownStep("piece tables", RestoreCapturedPieceTablesForWorldShutdown);
         cleanupSucceeded &= RunWorldShutdownStep("piece categories", PieceTableCategoryGuard.ResetWorldState);
+        pendingSyncedLayout = false;
+        layoutProvidersReady = layoutApplyDeferred = false;
+        knownLayoutRows = null;
+        usageTags = null;
+        automaticLayout = null;
         ResetPieceCategoryRegistry();
         GameDataReady = false;
         ObjectDbReady = false;
@@ -637,7 +654,6 @@ internal static class PieceOverrideManager
         InsertedPieceTableCategories.Clear();
         CraftingStationTopologyChanged = false;
         StationExtensionTopologyChanged = false;
-        PieceTableSortWasApplied = false;
         PieceTableMembershipWasApplied = false;
         PieceCategoryConfigurationWasApplied = false;
         AppliedPieceCategoryConfigurationVersion = -1;
@@ -652,7 +668,10 @@ internal static class PieceOverrideManager
             {
                 SetActiveEntries(new List<PieceEntry>());
                 LastAppliedSyncedPayload = null;
-                SetActivePieceCategoryConfiguration(new PieceCategoryConfiguration());
+            }
+            if (LastAppliedPieceCategorySyncedPayload != null)
+            {
+                SetActivePieceCategoryConfiguration(EmptyLayout);
                 LastAppliedPieceCategorySyncedPayload = null;
             }
 
@@ -978,18 +997,22 @@ internal static class PieceOverrideManager
 
     private static void OnSyncedPieceCategoryPayloadChanged()
     {
-        if (DataForgePlugin.UsesLocalAuthorityFiles)
-        {
-            return;
-        }
+        // ServerSync can briefly restore the local value while replacing a full configuration.
+        // Read the final authoritative value after all callbacks in the packet have completed.
+        if (!DataForgePlugin.UsesLocalAuthorityFiles) pendingSyncedLayout = true;
+    }
 
-        string payload = SyncedPieceCategoryPayload?.Value ?? "";
-        ApplySyncedPieceCategoryPayload(payload);
+    internal static void ApplyPendingSyncedLayout()
+    {
+        if (!pendingSyncedLayout) return;
+        pendingSyncedLayout = false;
+        if (!DataForgePlugin.UsesLocalAuthorityFiles && !DataForgeWorldLifecycle.IsShuttingDown)
+            ApplySyncedPieceCategoryPayload(SyncedPieceCategoryPayload?.Value ?? "");
     }
 
     private static void ApplySyncedPieceCategoryPayload(string payload)
     {
-        if (string.Equals(LastAppliedPieceCategorySyncedPayload, payload, StringComparison.Ordinal))
+        if (SyncedPieceCategoryPayload?.LocalBaseValue == null || string.Equals(LastAppliedPieceCategorySyncedPayload, payload, StringComparison.Ordinal))
         {
             return;
         }
@@ -997,12 +1020,17 @@ internal static class PieceOverrideManager
         PieceCategoryConfiguration configuration;
         try
         {
-            configuration = DeserializePieceCategoryConfiguration(payload, "synced piece category payload");
+            if (payload.StartsWith("on\n", StringComparison.Ordinal))
+                configuration = DeserializePieceCategoryConfiguration(payload.Substring(3), "synced " + HammerLayoutOn, true);
+            else if (payload.StartsWith("off\n", StringComparison.Ordinal))
+                configuration = DeserializePieceCategoryConfiguration(payload.Substring(4), "synced " + HammerLayoutOff, false);
+            else
+                throw new InvalidDataException("Missing active hammer layout mode.");
         }
         catch (Exception ex)
         {
             DataForgePlugin.Log.LogError(
-                $"Synced piece category payload was rejected; keeping the last-known-good configuration. {ex.Message}");
+                $"Could not apply the synchronized hammer layout. Keeping the last valid layout. {ex.Message}");
             return;
         }
 
@@ -1115,7 +1143,7 @@ internal static class PieceOverrideManager
 
     private static void PublishPieceCategoryPayload(string payload)
     {
-        DataForgeSync.PublishPayload(SyncedPieceCategoryPayload, "piece categories", payload);
+        DataForgeSync.PublishPayload(SyncedPieceCategoryPayload, "hammer layout", payload);
     }
 
     private static bool TryLoadEntriesFromDisk(out List<PieceEntry> entries)
@@ -1123,55 +1151,13 @@ internal static class PieceOverrideManager
         return DataForgeOverrideFiles.TryLoadEntries(GetOverrideFiles(), DeserializeEntries, out entries);
     }
 
-    private static bool TryLoadPieceCategoryConfigurationFromDisk(out PieceCategoryConfiguration configuration)
+    private static PieceCategoryConfiguration DeserializePieceCategoryConfiguration(string yaml, string source, bool merge)
     {
-        string path = Path.Combine(ConfigDirectory, PieceCategoryFileName);
-        try
-        {
-            string yaml = File.Exists(path) ? File.ReadAllText(path) : "";
-            configuration = DeserializePieceCategoryConfiguration(yaml, path);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            DataForgePlugin.Log.LogError(
-                $"Piece category reload failed; keeping the last-known-good configuration. {ex.Message}");
-            configuration = new PieceCategoryConfiguration();
-            return false;
-        }
-    }
-
-    private static PieceCategoryConfiguration DeserializePieceCategoryConfiguration(string yaml, string source)
-    {
-        if (string.IsNullOrWhiteSpace(yaml))
-        {
-            return new PieceCategoryConfiguration();
-        }
-
-        try
-        {
-            YamlStream stream = new();
-            using StringReader reader = new(yaml);
-            stream.Load(reader);
-            if (stream.Documents.Count == 0 ||
-                stream.Documents[0].RootNode is YamlScalarNode { Value: null })
-            {
-                return new PieceCategoryConfiguration();
-            }
-
-            YamlNode root = stream.Documents[0].RootNode;
-            if (stream.Documents.Count != 1 || root is not YamlMappingNode tables)
-            {
-                throw new InvalidDataException(
-                    $"{DataForgeLogContext.FormatSourceLine(source, root.Start.Line)}: root must be a mapping of piece tables to category lists.");
-            }
-
-            return NormalizePieceCategoryConfiguration(tables, source);
-        }
-        catch (Exception ex) when (ex is not InvalidDataException)
-        {
-            throw new InvalidDataException($"Failed to parse {source}: {ex.Message}", ex);
-        }
+        var layout = HammerLayout.Parse(yaml);
+        var config = NormalizePieceCategoryConfiguration(layout.CategoryMap(), source);
+        config.Layout = layout;
+        config.AutoMerge = merge;
+        return config;
     }
 
     private static PieceCategoryConfiguration NormalizePieceCategoryConfiguration(
@@ -1354,34 +1340,7 @@ internal static class PieceOverrideManager
     }
 
     private static string SerializePieceCategoryConfiguration(PieceCategoryConfiguration configuration)
-    {
-        YamlMappingNode root = new();
-        foreach (KeyValuePair<string, List<PieceCategoryOrderEntry>> table in configuration.Tables
-                     .OrderBy(static pair => pair.Key, PieceTableNameComparer.Instance))
-        {
-            YamlSequenceNode entries = new();
-            foreach (PieceCategoryOrderEntry entry in table.Value)
-            {
-                YamlScalarNode descriptor = new(entry.ToSerializedValue());
-                if (entry.SourcePieceTable == null)
-                {
-                    entries.Add(descriptor);
-                    continue;
-                }
-
-                YamlMappingNode move = new();
-                move.Add(descriptor, new YamlScalarNode(entry.SourcePieceTable));
-                entries.Add(move);
-            }
-
-            root.Add(new YamlScalarNode(table.Key), entries);
-        }
-
-        YamlStream stream = new(new YamlDocument(root));
-        using StringWriter writer = new(CultureInfo.InvariantCulture);
-        stream.Save(writer, assignAnchors: false);
-        return writer.ToString();
-    }
+        => (configuration.AutoMerge ? "on\n" : "off\n") + configuration.Layout.Serialize();
 
     private static List<PieceEntry> DeserializeEntries(string yaml, string source)
     {
@@ -1413,6 +1372,7 @@ internal static class PieceOverrideManager
             return normalized;
         }
 
+        bool warnedAboutSortOrder = false;
         int entryIndex = 0;
         foreach (PieceEntry entry in entries)
         {
@@ -1421,6 +1381,11 @@ internal static class PieceOverrideManager
                 source,
                 entryIndex,
                 DataForgeLogContext.GetEntryLine(entryLines, entryIndex));
+            if (entry.HadRetiredSortOrder && !warnedAboutSortOrder)
+            {
+                DataForgeLogContext.Warning($"{sourceContext}: Ignoring retired 'sortOrder' fields. Reorder the pieces in the active hammerLayout.on.yml or hammerLayout.off.yml instead.");
+                warnedAboutSortOrder = true;
+            }
             if (string.IsNullOrWhiteSpace(entry.Piece))
             {
                 DataForgeLogContext.Warning($"{sourceContext}: Skipping piece entry without piece.");
@@ -1445,6 +1410,7 @@ internal static class PieceOverrideManager
                 entry.PieceTable = null;
             }
 
+            if (entry.HadRetiredSortOrder && !entry.HasDefinition) continue;
             normalized.Add(entry);
         }
 
@@ -1468,48 +1434,13 @@ internal static class PieceOverrideManager
 
     private static bool IsPieceCategoryOverrideFile(string path)
     {
-        return Path.GetFileName(path).Equals(PieceCategoryFileName, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(path, Path.Combine(ConfigDirectory, HammerLayoutOn), StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(path, Path.Combine(ConfigDirectory, HammerLayoutOff), StringComparison.OrdinalIgnoreCase);
     }
 
     private static void EnsureConfigDirectoryAndDefaultOverride()
     {
         DataForgeOverrideFiles.EnsureDefaultOverride(ConfigDirectory, $"{DomainName}.yml", GetOverrideFiles, DefaultOverrideTemplate);
-        Directory.CreateDirectory(ConfigDirectory);
-        string pieceCategoryPath = Path.Combine(ConfigDirectory, PieceCategoryFileName);
-        if (!File.Exists(pieceCategoryPath))
-        {
-            File.WriteAllText(pieceCategoryPath, DefaultPieceCategoryTemplate());
-        }
-    }
-
-    private static string DefaultPieceCategoryTemplate()
-    {
-        return string.Join(Environment.NewLine, new[]
-        {
-            "# DataForge piece category order, display labels, and category moves.",
-            "# Copy piece-table sections from pieceCategory.reference.yml and reorder their category entries here.",
-            "# Piece-table keys use the build tool prefab name, such as Hammer, rather than an internal _HammerPieceTable name.",
-            "# Category names are exact and case-sensitive. Leading and trailing whitespace is ignored.",
-            "# An optional second value overrides the displayed tab label. Use a $token from DataForge/localization for per-language text.",
-            "# Use '- Furniture: GB_Parchment_Tool' to move every Furniture piece from that source tool into this section's tool.",
-            "# Use '- Furniture, $token: GB_Parchment_Tool' to move and set the destination tab's localized label together.",
-            "# An exact category already present on the destination is merged; otherwise the source category is added there.",
-            "# When an embedded PieceManager added a same-name usage tag, moved pieces use the matching vanilla usage tag so Categories does not show a duplicate filter.",
-            "# Keep one plain category entry for its order/label, then repeat that category as mappings to merge one or more source tools.",
-            "# A source tool/category pair can move to only one destination tool.",
-            "# A pieces.yml pieceTable value has final priority over a category move. Removing a move restores its baseline membership.",
-            "# After moving all categories out of a source tool, write 'GB_Parchment_Tool: []' to leave its section explicitly empty.",
-            "# Categories omitted from a configured table keep their relative order after the listed categories.",
-            "# A listed category with no matching pieces does not keep or create an empty build tab.",
-            "# When Homestead is installed, its owner-managed category is omitted here and always remains last.",
-            "#",
-            "# Hammer:",
-            "# - Misc",
-            "# - Furniture, $hud_furniture",
-            "# - Furniture: GB_Parchment_Tool",
-            "# - Stone Building: GB_Parchment_Tool",
-            "# GB_Parchment_Tool: []"
-        }) + Environment.NewLine;
     }
 
     private static string DefaultOverrideTemplate()
@@ -1520,18 +1451,15 @@ internal static class PieceOverrideManager
             "# Copy entries from pieces.reference.yml, or run `dataforge:full piece` to generate pieces.full.yml for exhaustive field examples.",
             "# You can also create additional override files like pieces_asdf.yml; DataForge loads pieces.yml and pieces_*.yml together.",
             "# Omitted fields keep the current piece value. Values below are common defaults or examples.",
+            "# To move or reorder icons in the build menu, edit hammerLayout.on.yml or hammerLayout.off.yml for your merge setting.",
             "#",
             "# Schema:",
-            "# - piece: wood_wall                    # required; piece prefab id.",
+            "# - piece: woodwall                    # required; piece prefab id.",
             "#   override: true                      # default true; false skips this entire piece entry, including remove.",
             "#   remove: false                       # default false; true hides this piece from build tables without deleting placed pieces.",
             "#   name: $piece_woodwall               # Piece.m_name localization token or text.",
             "#   description: $piece_woodwall_desc   # Piece.m_description localization token or text.",
             "#   pieceTable: Hammer                  # build tool/table to show this piece in. Hammer is the reference default and is omitted there.",
-            "#   category: Building                  # exact case-sensitive tab name; an unknown name creates a new tab. Feasts, Food, and Meads are ignored by DataForge.",
-            "#                                        # configure tab order and display labels in pieceCategory.yml.",
-            "#                                        # Homestead is owner-managed and cannot be assigned through this field while that mod is installed.",
-            "#   sortOrder: 100                      # lower appears earlier in the same build tab; omitted keeps original order.",
             "#   needStation: None                   # station prefab/name needed to build; None clears the station requirement.",
             "#   canBeRemoved: true                  # false prevents removing the placed piece with a hammer.",
             "#   health: 100                         # max structural health when the prefab is damageable.",
@@ -1575,7 +1503,7 @@ internal static class PieceOverrideManager
             "#     craftingSkill: Crafting           # Skills.SkillType used for craft speed/bonus/raise.",
             "#",
             "# Example:",
-            "# - piece: wood_wall",
+            "# - piece: woodwall",
             "#   health: 250",
             "#   visual:",
             "#     scale: 2",
@@ -1697,7 +1625,7 @@ internal static class PieceOverrideManager
             StringComparer.OrdinalIgnoreCase);
     }
 
-    private static void ApplyToPrefabDefinitions(
+    private static bool ApplyToPrefabDefinitions(
         Dictionary<string, List<PieceEntry>> activeRuntimeEntriesByPiece,
         bool pieceOverridesEnabled,
         HashSet<string>? pieceKeys = null)
@@ -1706,8 +1634,11 @@ internal static class PieceOverrideManager
             ? GetPrefabPieces()
             : GetPrefabPieces(pieceKeys);
 
+        bool searchChanged = false;
         foreach ((string prefabName, Piece piece) in pieces)
         {
+            string previousName = piece.m_name;
+            var previousResources = piece.m_resources;
             ApplyConfiguredState(
                 piece.gameObject,
                 prefabName,
@@ -1715,7 +1646,19 @@ internal static class PieceOverrideManager
                 pieceOverridesEnabled,
                 adjustHealthZdo: false,
                 applyVisuals: true);
+            if (!searchChanged && SearsCatalogCompatibility.SearchAvailable)
+                searchChanged = previousName != piece.m_name || !SameSearchIngredients(previousResources, piece.m_resources);
         }
+        return searchChanged;
+    }
+
+    private static bool SameSearchIngredients(Piece.Requirement[]? before, Piece.Requirement[]? after)
+    {
+        if (ReferenceEquals(before, after)) return true;
+        if (before == null || after == null || before.Length != after.Length) return false;
+        for (int i = 0; i < before.Length; i++)
+            if (!ReferenceEquals(before[i]?.m_resItem, after[i]?.m_resItem)) return false;
+        return true;
     }
 
     private static IEnumerable<(string PrefabName, Piece Piece)> GetPrefabPieces(IEnumerable<string> prefabNames)
@@ -1876,27 +1819,6 @@ internal static class PieceOverrideManager
         return keys;
     }
 
-    private static Dictionary<string, int> GetActiveSortOrders(
-        IEnumerable<PieceEntry> entries,
-        bool pieceOverridesEnabled)
-    {
-        Dictionary<string, int> sortOrders = new(StringComparer.OrdinalIgnoreCase);
-        if (!pieceOverridesEnabled)
-        {
-            return sortOrders;
-        }
-
-        foreach (PieceEntry entry in entries)
-        {
-            if (entry.Override && !entry.Remove && entry.SortOrder.HasValue)
-            {
-                sortOrders[entry.Piece] = entry.SortOrder.Value;
-            }
-        }
-
-        return sortOrders;
-    }
-
     private static Dictionary<string, PieceTableAssignment> GetActivePieceTableAssignments(
         IEnumerable<PieceEntry> entries,
         bool pieceOverridesEnabled)
@@ -1947,6 +1869,7 @@ internal static class PieceOverrideManager
             }
         }
 
+        ExpandLayoutImports(configuration, moves);
         return moves;
     }
 
@@ -3610,7 +3533,13 @@ internal static class PieceOverrideManager
         PieceTableOrderBaselines[pieceTable] = pieceTable.m_pieces
             .Where(piece => piece != null)
             .ToList();
-        PieceCategoryReferenceBaselines[pieceTable] = PieceCategoryReferenceBaseline.From(pieceTable);
+        CaptureCategoryReference(pieceTable);
+    }
+
+    private static void CaptureCategoryReference(PieceTable pieceTable)
+    {
+        if (!PieceCategoryReferenceBaselines.ContainsKey(pieceTable))
+            PieceCategoryReferenceBaselines.Add(pieceTable, PieceCategoryReferenceBaseline.From(pieceTable));
     }
 
     private static void RestorePieceCategoryMoveBaselines()
@@ -3640,23 +3569,23 @@ internal static class PieceOverrideManager
 
     private static List<ResolvedPieceCategoryMove> ApplyPieceTableStructure(
         IReadOnlyDictionary<string, PieceTableAssignment> pieceTableAssignments,
-        IReadOnlyDictionary<string, int> sortOrders,
         IReadOnlyCollection<string> removedPieces,
-        IReadOnlyList<PieceCategoryMoveRule> pieceCategoryMoves)
+        IReadOnlyList<PieceCategoryMoveRule> pieceCategoryMoves,
+        bool autoMerge)
     {
         if (!PieceTablesReady)
         {
             return new List<ResolvedPieceCategoryMove>();
         }
 
+        var sources = autoMerge ? FindAutomaticHammerSources() : null;
+        automaticLayout = null;
         List<PendingPieceCategoryMove> pendingCategoryMoves = ResolvePieceCategoryMoveTables(pieceCategoryMoves);
-        bool shouldTouchPieceTables =
+        bool shouldTouchPieceTables = sources != null ||
             pieceTableAssignments.Count > 0 ||
             removedPieces.Count > 0 ||
-            sortOrders.Count > 0 ||
             pieceCategoryMoves.Count > 0 ||
-            PieceTableMembershipWasApplied ||
-            PieceTableSortWasApplied;
+            PieceTableMembershipWasApplied;
         if (!shouldTouchPieceTables)
         {
             return new List<ResolvedPieceCategoryMove>();
@@ -3664,10 +3593,14 @@ internal static class PieceOverrideManager
 
         HashSet<PieceTable> affectedTables = GetAffectedPieceTables(
             pieceTableAssignments,
-            sortOrders,
             removedPieces,
             pendingCategoryMoves,
-            includePreviouslyTouchedTables: PieceTableMembershipWasApplied || PieceTableSortWasApplied);
+            includePreviouslyTouchedTables: PieceTableMembershipWasApplied);
+        if (sources != null)
+        {
+            foreach (var source in sources) affectedTables.Add(source.Table);
+            AddPieceTableIfValid(affectedTables, GetHammerPieceTable());
+        }
         if (affectedTables.Count == 0)
         {
             return new List<ResolvedPieceCategoryMove>();
@@ -3676,8 +3609,17 @@ internal static class PieceOverrideManager
         CapturePieceTableOrderBaselinesIfNeeded(affectedTables);
         RestorePieceTableMemberships(affectedTables);
 
-        List<ResolvedPieceCategoryMove> appliedCategoryMoves =
-            ApplyPieceCategoryMoves(pendingCategoryMoves, affectedTables, pieceTableAssignments);
+        List<ResolvedPieceCategoryMove> appliedCategoryMoves = new();
+        if (sources != null)
+        {
+            automaticLayout = new AutomaticHammerLayout(sources);
+            // Reserve explicitly named source tools/groups first. Then manual moves
+            // out of Hammer see the same integrated membership as the editor.
+            var defaults = automaticLayout.UnclaimedGroups(pendingCategoryMoves);
+            appliedCategoryMoves.AddRange(ApplyPieceCategoryMoves(defaults, affectedTables, pieceTableAssignments));
+        }
+        appliedCategoryMoves.AddRange(ApplyPieceCategoryMoves(ExpandImportCategories(pendingCategoryMoves),
+            affectedTables, pieceTableAssignments));
 
         if (pieceTableAssignments.Count > 0)
         {
@@ -3689,24 +3631,12 @@ internal static class PieceOverrideManager
             ApplyPieceTableRemovals(removedPieces, affectedTables);
         }
 
-        if (sortOrders.Count == 0)
-        {
-            RefreshLocalBuildPieces();
-            return appliedCategoryMoves;
-        }
-
-        foreach (PieceTable pieceTable in affectedTables)
-        {
-            ApplyPieceTableSortOrder(pieceTable, sortOrders);
-        }
-
         RefreshLocalBuildPieces();
         return appliedCategoryMoves;
     }
 
     private static HashSet<PieceTable> GetAffectedPieceTables(
         IReadOnlyDictionary<string, PieceTableAssignment> pieceTableAssignments,
-        IReadOnlyDictionary<string, int> sortOrders,
         IReadOnlyCollection<string> removedPieces,
         IReadOnlyCollection<PendingPieceCategoryMove> pieceCategoryMoves,
         bool includePreviouslyTouchedTables)
@@ -3741,7 +3671,7 @@ internal static class PieceOverrideManager
             AddPieceTableIfValid(affectedTables, move.Target);
         }
 
-        foreach (string pieceName in removedPieces.Concat(sortOrders.Keys))
+        foreach (string pieceName in removedPieces)
         {
             GameObject? prefab = ResolvePiecePrefab(pieceName);
             if (prefab == null)
@@ -3818,9 +3748,22 @@ internal static class PieceOverrideManager
         IReadOnlyDictionary<string, PieceTableAssignment> explicitAssignments)
     {
         List<ResolvedPieceCategoryMove> applied = new();
+        var originalMembership = moves.Select(m => m.Source).Distinct().ToDictionary(t => t,
+            t => new HashSet<GameObject>(t.m_pieces ?? Enumerable.Empty<GameObject>()));
+        // A prefab shared with another tool also shares its category and usage flags.
+        // Whole-tool imports may move that registration, but must preserve the other tool's filters.
+        var shared = new HashSet<GameObject>();
+        if (moves.Count > 0 && (automaticLayout != null || moves.Any(m => m.ImportCategory.HasValue)))
+        {
+            var seen = new HashSet<GameObject>();
+            foreach (var table in GetAllPieceTables(includeIgnored: true))
+                foreach (var prefab in (table.m_pieces ?? Enumerable.Empty<GameObject>()).Distinct())
+                    if (prefab && !seen.Add(prefab)) shared.Add(prefab);
+        }
         foreach (PendingPieceCategoryMove move in moves)
         {
-            if (!TryResolvePieceTableCategory(move.Source, move.CategoryName, out Piece.PieceCategory sourceCategory))
+            Piece.PieceCategory sourceCategory = move.ImportCategory.GetValueOrDefault();
+            if (!move.ImportCategory.HasValue && !TryResolvePieceTableCategory(move.Source, move.CategoryName, out sourceCategory))
             {
                 ReportPieceCategoryConfigurationIssue(
                     $"move-category:{GetFriendlyPieceTableName(move.Target)}:{move.CategoryName}:{GetFriendlyPieceTableName(move.Source)}",
@@ -3829,18 +3772,19 @@ internal static class PieceOverrideManager
             }
 
             Piece.PieceCategory targetCategory =
-                TryResolvePieceTableCategory(move.Target, move.CategoryName, out Piece.PieceCategory existingTargetCategory)
+                move.AutomaticTarget ?? (TryResolvePieceTableCategory(move.Target, move.CategoryName, out Piece.PieceCategory existingTargetCategory)
                     ? existingTargetCategory
-                    : sourceCategory;
+                    : sourceCategory);
             bool normalizeUsage = TryResolveVanillaUsageTag(move.CategoryName, out Piece.UsageTagFlags vanillaUsageTag);
             Piece.UsageTagFlags redundantUsageTags = normalizeUsage
                 ? GetEmbeddedPieceManagerUsageTags(move.CategoryName) & ~vanillaUsageTag
                 : 0;
-            List<GameObject> matchingPieces = (move.Source.m_pieces ?? new List<GameObject>())
+            List<GameObject> matchingPieces = move.AutomaticMembers ?? (move.Source.m_pieces ?? new List<GameObject>())
                 .Where(piecePrefab =>
                 {
                     Piece? piece = piecePrefab ? piecePrefab.GetComponent<Piece>() : null;
-                    return piece != null && piece.m_category == sourceCategory;
+                    return piece != null && piece.m_category == sourceCategory && originalMembership[move.Source].Contains(piecePrefab!) &&
+                           (!move.ImportCategory.HasValue || (!piece.m_repairPiece && !piece.m_removePiece));
                 })
                 .ToList();
             if (matchingPieces.Count == 0)
@@ -3851,6 +3795,8 @@ internal static class PieceOverrideManager
                 continue;
             }
 
+            bool sourceOnly = move.ImportCategory.HasValue || automaticLayout != null;
+            IReadOnlyCollection<PieceTable> moveFrom = sourceOnly ? new[] { move.Source } : affectedTables;
             List<Piece> movedPieces = new();
             foreach (GameObject piecePrefab in matchingPieces)
             {
@@ -3859,11 +3805,18 @@ internal static class PieceOverrideManager
                     continue;
                 }
 
-                if (explicitAssignments.ContainsKey(GetPrefabName(piecePrefab)))
+                if (explicitAssignments.ContainsKey(GetPrefabName(piecePrefab)) ||
+                    (move.AutomaticMembers != null && move.Source.m_pieces?.Contains(piecePrefab) != true))
                 {
                     continue;
                 }
 
+                if (sourceOnly && (shared.Contains(piecePrefab!) ||
+                    (move.AutomaticMembers != null && piecePrefab!.GetComponent<Piece>().m_category != sourceCategory)))
+                {
+                    MovePiecePrefabToTable(piecePrefab!, move.Target, moveFrom);
+                    continue;
+                }
                 Piece? piece = piecePrefab ? piecePrefab.GetComponent<Piece>() : null;
                 if (piece != null)
                 {
@@ -3881,7 +3834,7 @@ internal static class PieceOverrideManager
                     piece.m_category = targetCategory;
                 }
 
-                MovePiecePrefabToTable(piecePrefab!, move.Target, affectedTables);
+                MovePiecePrefabToTable(piecePrefab!, move.Target, moveFrom);
             }
 
             applied.Add(new ResolvedPieceCategoryMove(
@@ -3926,6 +3879,13 @@ internal static class PieceOverrideManager
     private static void RestorePieceTableMemberships(IReadOnlyCollection<PieceTable> affectedTables)
     {
         HashSet<GameObject> capturedPieces = GetCapturedBaselinePieces(affectedTables);
+        // Preserve new provider registrations before moving anything. Use the same snapshot for
+        // every table so a late prefab originally shared by two tools remains shared on reset.
+        foreach (var table in affectedTables)
+        {
+            if (table && table.m_pieces != null && PieceTableOrderBaselines.TryGetValue(table, out var original))
+                original.AddRange(table.m_pieces.Where(p => p && !capturedPieces.Contains(p)).Distinct());
+        }
         foreach (PieceTable pieceTable in affectedTables)
         {
             if (!pieceTable || pieceTable.m_pieces == null)
@@ -4074,80 +4034,6 @@ internal static class PieceOverrideManager
         {
             pieces.Add(piece);
         }
-    }
-
-    private static void ApplyPieceTableSortOrder(PieceTable pieceTable, IReadOnlyDictionary<string, int> sortOrders)
-    {
-        if (!pieceTable || pieceTable.m_pieces == null)
-        {
-            return;
-        }
-
-        List<PieceOrderItem> orderedPieces = GetPieceTableBaselineOrderedPieces(pieceTable)
-            .Select((piece, index) => PieceOrderItem.From(piece, index, sortOrders))
-            .Where(item => item.Prefab != null)
-            .ToList();
-        if (orderedPieces.Count == 0)
-        {
-            return;
-        }
-
-        Dictionary<Piece.PieceCategory, Queue<PieceOrderItem>> sortedByCategory = orderedPieces
-            .GroupBy(item => item.Category)
-            .ToDictionary(
-                group => group.Key,
-                group => new Queue<PieceOrderItem>(group
-                    .OrderBy(item => item.SortOrder)
-                    .ThenBy(item => item.OriginalIndex)));
-
-        List<GameObject> sortedPieces = new(orderedPieces.Count);
-        foreach (PieceOrderItem item in orderedPieces)
-        {
-            sortedPieces.Add(sortedByCategory[item.Category].Dequeue().Prefab);
-        }
-
-        pieceTable.m_pieces = sortedPieces;
-        PieceTableCategoryGuard.Normalize(pieceTable);
-    }
-
-    private static List<GameObject> GetPieceTableBaselineOrderedPieces(PieceTable pieceTable)
-    {
-        CapturePieceTableOrderBaseline(pieceTable);
-        if (pieceTable.m_pieces == null)
-        {
-            return new List<GameObject>();
-        }
-
-        List<GameObject> currentPieces = pieceTable.m_pieces
-            .Where(piece => piece != null)
-            .ToList();
-        if (!PieceTableOrderBaselines.TryGetValue(pieceTable, out List<GameObject> baseline))
-        {
-            return currentPieces;
-        }
-
-        Dictionary<GameObject, int> baselineIndex = new(ReferenceComparer<GameObject>.Instance);
-        for (int index = 0; index < baseline.Count; index++)
-        {
-            GameObject piece = baseline[index];
-            if (piece != null && !baselineIndex.ContainsKey(piece))
-            {
-                baselineIndex[piece] = index;
-            }
-        }
-
-        return currentPieces
-            .Select((piece, index) => new
-            {
-                Piece = piece,
-                CurrentIndex = index,
-                HasBaselineIndex = baselineIndex.TryGetValue(piece, out int originalIndex),
-                BaselineIndex = originalIndex
-            })
-            .OrderBy(item => item.HasBaselineIndex ? 0 : 1)
-            .ThenBy(item => item.HasBaselineIndex ? item.BaselineIndex : item.CurrentIndex)
-            .Select(item => item.Piece)
-            .ToList();
     }
 
     private static string? FormatReferenceCategory(string prefabName, string? fallback)
@@ -4347,6 +4233,7 @@ internal static class PieceOverrideManager
 
     private static void RefreshPieceCategoryRegistry()
     {
+        knownLayoutRows = null;
         KnownPieceCategoryNames.Clear();
         KnownPieceCategoryValues.Clear();
         KnownPieceCategoryNamePriorities.Clear();
@@ -4605,7 +4492,7 @@ internal static class PieceOverrideManager
             {
                 if (TryFormatCategoryLabel(labels[index], out string displayName))
                 {
-                    RegisterKnownPieceCategory(displayName, categories[index], 200, pieceTable.name);
+                    RegisterKnownPieceCategory(displayName, categories[index], TableLabelPriority, pieceTable.name);
                 }
             }
         }
@@ -5782,7 +5669,9 @@ internal static class PieceOverrideManager
             return;
         }
 
-        _ = WritePieceCategoryReferenceArtifactCore();
+        int before = PieceCategoryConfigurationVersion;
+        WritePieceCategoryReferenceArtifactCore();
+        if (before != PieceCategoryConfigurationVersion) ApplyCurrentConfiguration();
     }
 
     internal static bool TryRegeneratePieceCategoryReferenceFile(
@@ -5802,27 +5691,31 @@ internal static class PieceOverrideManager
 
         try
         {
+            int before = PieceCategoryConfigurationVersion;
             changed = WritePieceCategoryReferenceArtifactCore();
+            if (before != PieceCategoryConfigurationVersion) ApplyCurrentConfiguration();
             error = "";
             return true;
         }
         catch (Exception ex)
         {
-            error = $"Could not regenerate the piece category reference file: {ex.Message}";
+            error = $"Could not regenerate the hammer layout reference file: {ex.Message}";
             return false;
         }
     }
 
     private static bool CanBuildPieceCategoryReferenceArtifact()
     {
-        return PieceTablesReady &&
+        return layoutProvidersReady && PieceTablesReady &&
                ZNetScene.instance != null &&
                ObjectDB.instance != null;
     }
 
-    private static bool WritePieceCategoryReferenceArtifactCore()
+    private static HammerLayout BuildOriginalLayout(LayoutReferenceTags usage)
     {
-        Dictionary<string, List<string>> tables = new(StringComparer.OrdinalIgnoreCase);
+        var reference = new HammerLayout();
+        var tables = new List<(HammerLayout.Tool Tool, PieceTable Table, PieceCategoryReferenceBaseline Original)>();
+        var originalLabels = new Dictionary<Piece.PieceCategory, string>();
         foreach (PieceTable pieceTable in GetAllPieceTables()
                      .OrderBy(GetFriendlyPieceTableName, PieceTableNameComparer.Instance))
         {
@@ -5831,27 +5724,25 @@ internal static class PieceOverrideManager
                 continue;
             }
 
-            string pieceTableName = GetFriendlyPieceTableName(pieceTable);
-            if (pieceTableName.Length == 0 || tables.ContainsKey(pieceTableName))
-            {
-                continue;
-            }
-
+            string name = GetFriendlyPieceTableName(pieceTable);
+            if (name.Length == 0 || reference.Tools.ContainsKey(name)) continue;
             PieceTableCategoryGuard.Normalize(pieceTable);
-            List<Piece.PieceCategory> referenceCategoryOrder;
-            List<string> referenceCategoryLabels;
-            if (PieceCategoryReferenceBaselines.TryGetValue(
-                    pieceTable,
-                    out PieceCategoryReferenceBaseline? categoryBaseline))
+            var original = PieceCategoryReferenceBaselines.TryGetValue(pieceTable, out var captured)
+                ? captured : PieceCategoryReferenceBaseline.From(pieceTable);
+            tables.Add((reference.GetTool(name), pieceTable, original));
+            for (int i = 0; i < Math.Min(original.Categories.Count, original.Labels.Count); i++)
             {
-                referenceCategoryOrder = categoryBaseline.Categories;
-                referenceCategoryLabels = categoryBaseline.Labels;
+                var category = original.Categories[i];
+                if (TryFormatCategoryLabel(original.Labels[i], out var label) && !IsNumericCategoryName(label) &&
+                    (!originalLabels.TryGetValue(category, out var existing) || string.CompareOrdinal(label, existing) < 0))
+                    originalLabels[category] = label;
             }
-            else
-            {
-                referenceCategoryOrder = pieceTable.m_categories.ToList();
-                referenceCategoryLabels = pieceTable.m_categoryLabels?.ToList() ?? new List<string>();
-            }
+        }
+
+        foreach (var (tool, pieceTable, original) in tables)
+        {
+            var referenceCategoryOrder = original.Categories;
+            var referenceCategoryLabels = original.Labels;
             Dictionary<Piece.PieceCategory, string> labelsByCategory = new();
             int pairedCount = Math.Min(
                 referenceCategoryOrder.Count,
@@ -5866,10 +5757,7 @@ internal static class PieceOverrideManager
             }
 
             HashSet<Piece.PieceCategory> usedCategories = new();
-            IReadOnlyList<GameObject> referencePieces =
-                PieceTableOrderBaselines.TryGetValue(pieceTable, out List<GameObject>? pieceTableBaseline)
-                    ? pieceTableBaseline
-                    : pieceTable.m_pieces ?? new List<GameObject>();
+            IReadOnlyList<GameObject> referencePieces = OriginalLayoutPieces(pieceTable);
             foreach (GameObject piecePrefab in referencePieces)
             {
                 Piece? piece = piecePrefab ? piecePrefab.GetComponent<Piece>() : null;
@@ -5897,10 +5785,21 @@ internal static class PieceOverrideManager
                     continue;
                 }
 
-                string rawLabel = labelsByCategory.TryGetValue(category, out string label)
-                    ? label
-                    : PieceTableCategoryGuard.GetLabel(category);
-                string categoryName = GetPieceCategoryReferenceName(category, rawLabel);
+                // Provider registrations name their IDs. For table-only categories the live
+                // registry can contain a manual rename from the preceding layout apply.
+                string categoryName = category.ToString();
+                if (IsNumericCategoryName(categoryName))
+                {
+                    if (KnownPieceCategoryNamePriorities.TryGetValue(category, out int priority) && priority > TableLabelPriority)
+                        categoryName = KnownPieceCategoryNames[category];
+                    else if (originalLabels.TryGetValue(category, out var originalName))
+                        categoryName = originalName;
+                    else if (PieceTableCategoryGuard.TryGetCustomCategoryName(category, out var customName))
+                        categoryName = customName;
+                }
+                string rawLabel = labelsByCategory.TryGetValue(category, out string label) ? label : "";
+                if (IsNumericCategoryName(categoryName) && rawLabel.Length > 0 && !IsNumericCategoryName(rawLabel))
+                    categoryName = rawLabel.TrimStart('$');
                 if (categoryName.Length == 0)
                 {
                     continue;
@@ -5911,32 +5810,11 @@ internal static class PieceOverrideManager
                     : categoryName);
             }
 
-            if (categories.Count > 0)
-            {
-                tables[pieceTableName] = categories;
-            }
+            tool.Categories = HammerLayout.Sequence(categories);
+            usage.AddReferenceTabs(tool, referencePieces);
         }
 
-        string header = string.Join(Environment.NewLine, new[]
-        {
-            "# Generated by DataForge: detected piece category order and labels.",
-            "# Do not edit this generated file directly. Copy the sections you want to control into pieceCategory.yml.",
-            "# Category names are exact and case-sensitive. An optional second value is the displayed label or a $localization token.",
-            "# In pieceCategory.yml, '- Furniture: GB_Parchment_Tool' moves that entire source category into the destination section.",
-            "# Add a label before the colon to move and translate together: '- Furniture, $hud_furniture: GB_Parchment_Tool'.",
-            "# Exact destination category names merge, and individual pieces.yml pieceTable assignments have final priority.",
-            "# A same-name embedded PieceManager usage tag is merged into the matching vanilla Categories filter for moved pieces.",
-            "# A plain category entry and one or more mappings may share the same destination category name.",
-            "# A source tool/category pair can move to only one destination tool.",
-            "# After moving all categories out of a source tool, use 'GB_Parchment_Tool: []' for its empty section.",
-            "# Categories omitted from pieceCategory.yml remain after configured categories in their existing relative order.",
-            "# Listing a category does not create or preserve an empty build tab.",
-            "# This reference describes the detected state before DataForge category moves and ordering are applied.",
-            "# When Homestead is installed, its owner-managed category is omitted and always remains last."
-        }) + Environment.NewLine;
-        return GeneratedArtifactWriter.WriteTextIfChanged(
-            Path.Combine(ConfigDirectory, PieceCategoryReferenceFileName),
-            header + SparseSerializer.Serialize(tables));
+        return reference;
     }
 
     private static Piece.PieceCategory GetReferencePieceCategory(GameObject? piecePrefab, Piece? piece)
@@ -6178,7 +6056,9 @@ internal static class PieceOverrideManager
         public string? Description { get; set; }
         public string? PieceTable { get; set; }
         public string? Category { get; set; }
-        public int? SortOrder { get; set; }
+        // A write-only property lets older piece files load without emitting the retired key.
+        public object? SortOrder { set => HadRetiredSortOrder = true; }
+        internal bool HadRetiredSortOrder { get; private set; }
         public string? NeedStation { get; set; }
         public bool? CanBeRemoved { get; set; }
         public float? Health { get; set; }
@@ -6202,7 +6082,6 @@ internal static class PieceOverrideManager
         internal bool HasDefinition =>
             Remove ||
             PieceTable != null ||
-            SortOrder != null ||
             HasRuntimeDefinition;
 
         internal bool HasRuntimeDefinition =>
@@ -6259,7 +6138,6 @@ internal static class PieceOverrideManager
                 Description = piece?.Description,
                 PieceTable = pieceTable,
                 Category = FormatReferenceCategory(prefab, piece?.Category),
-                SortOrder = DefaultPieceSortOrder,
                 NeedStation = piece?.NeedStation,
                 CanBeRemoved = piece?.CanBeRemoved,
                 Health = piece?.Health,
@@ -6497,29 +6375,6 @@ internal static class PieceOverrideManager
         }
     }
 
-    private sealed class PieceOrderItem
-    {
-        public GameObject Prefab { get; private set; } = null!;
-        public Piece.PieceCategory Category { get; private set; }
-        public int SortOrder { get; private set; }
-        public int OriginalIndex { get; private set; }
-
-        internal static PieceOrderItem From(GameObject piece, int originalIndex, IReadOnlyDictionary<string, int> sortOrders)
-        {
-            Piece component = piece.GetComponent<Piece>();
-            string prefabName = GetPrefabName(piece);
-            return new PieceOrderItem
-            {
-                Prefab = piece,
-                Category = component != null ? component.m_category : Piece.PieceCategory.Misc,
-                SortOrder = sortOrders.TryGetValue(prefabName, out int sortOrder)
-                    ? sortOrder
-                    : DefaultPieceSortOrder,
-                OriginalIndex = originalIndex
-            };
-        }
-    }
-
     private sealed class PieceBaseline
     {
         internal PieceBaseline(Piece piece, PieceDefinition definition)
@@ -6569,6 +6424,8 @@ internal static class PieceOverrideManager
 
     private sealed class PieceCategoryConfiguration
     {
+        internal bool AutoMerge;
+        internal HammerLayout Layout = new();
         internal Dictionary<string, List<PieceCategoryOrderEntry>> Tables { get; } =
             new(StringComparer.OrdinalIgnoreCase);
 
@@ -6581,8 +6438,8 @@ internal static class PieceOverrideManager
         internal PieceCategoryOrderEntry(
             string category,
             string? label,
-            string? sourcePieceTable = null,
-            string logContext = PieceCategoryFileName)
+            string? sourcePieceTable,
+            string logContext)
         {
             Category = category;
             Label = label;
@@ -6635,6 +6492,9 @@ internal static class PieceOverrideManager
             LogContext = logContext;
         }
 
+        internal Piece.PieceCategory? ImportCategory { get; set; }
+        internal Piece.PieceCategory? AutomaticTarget { get; set; }
+        internal List<GameObject>? AutomaticMembers { get; set; }
         internal PieceTable Target { get; }
         internal PieceTable Source { get; }
         internal string CategoryName { get; }
@@ -6732,7 +6592,7 @@ internal static class PieceOverrideManager
         }
     }
 
-    private sealed class ReferenceComparer<T> : IEqualityComparer<T>
+    internal sealed class ReferenceComparer<T> : IEqualityComparer<T>
         where T : class
     {
         internal static readonly ReferenceComparer<T> Instance = new();

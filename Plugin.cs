@@ -15,6 +15,7 @@ namespace DataForge;
 [BepInDependency(AzuCraftyBoxesFuelGuard.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(CuisineConversionCompatibility.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(VneiUiCompatibility.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency(SearsCatalogCompatibility.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 public class DataForgePlugin : BaseUnityPlugin
 {
     internal const string ModName = "DataForge";
@@ -49,6 +50,7 @@ public class DataForgePlugin : BaseUnityPlugin
     private static ConfigEntry<Toggle> _enableRecipeOverrides = null!;
     private static ConfigEntry<Toggle> _enableStatusEffectOverrides = null!;
     private static ConfigEntry<Toggle> _enablePieceOverrides = null!;
+    private static ConfigEntry<Toggle> _autoMergeHammers = null!;
     private static ConfigEntry<int> _stackableStackMultiplier = null!;
     private static ConfigEntry<float> _itemWeightMultiplier = null!;
     private static ConfigEntry<UpgradeMaterialScalingMode> _upgradeMaterialScaling = null!;
@@ -56,6 +58,14 @@ public class DataForgePlugin : BaseUnityPlugin
     private static ConfigEntry<Toggle> _highlightStationExtensionsInHammer = null!;
     private static ConfigEntry<Toggle> _ignoreStationExtensionSpacing = null!;
     private static ConfigEntry<int> _fireplaceFuelMultiplier = null!;
+
+    internal const string PanelSection = "3 - Build Panel";
+    internal static ConfigEntry<Toggle> MovePanel = null!;
+    internal static ConfigEntry<Toggle> ResizePanel = null!;
+    internal static ConfigEntry<int> PieceColumns = null!;
+    internal static ConfigEntry<PieceScrollMode> PieceScroll = null!;
+    internal static ConfigEntry<UnityEngine.Vector2> PanelPosition = null!;
+    internal static ConfigEntry<UnityEngine.Vector2> PanelSizeOffset = null!;
 
     public enum Toggle
     {
@@ -69,6 +79,8 @@ public class DataForgePlugin : BaseUnityPlugin
         Flat,
         Reduced
     }
+
+    internal enum PieceScrollMode { Row, Page, Vanilla }
 
     internal static bool IsSourceOfTruth => ConfigSync.IsSourceOfTruth;
     internal static bool UsesLocalAuthorityFiles => IsSourceOfTruth && !IsRemoteServerClient;
@@ -90,6 +102,7 @@ public class DataForgePlugin : BaseUnityPlugin
     internal static bool RecipeOverridesEnabled => _enableRecipeOverrides.Value.IsOn();
     internal static bool StatusEffectOverridesEnabled => _enableStatusEffectOverrides.Value.IsOn();
     internal static bool PieceOverridesEnabled => _enablePieceOverrides.Value.IsOn();
+    internal static bool AutoMergeHammers => _autoMergeHammers.Value.IsOn();
     internal static int StackableStackMultiplier => Math.Min(10, Math.Max(1, _stackableStackMultiplier.Value));
     internal static float ItemWeightMultiplier => Math.Min(2f, Math.Max(0f, _itemWeightMultiplier.Value));
     internal static UpgradeMaterialScalingMode UpgradeMaterialScaling => _upgradeMaterialScaling.Value;
@@ -156,6 +169,14 @@ public class DataForgePlugin : BaseUnityPlugin
             DataForgeIconSync.ScheduleManifestRefresh();
         };
 
+        _autoMergeHammers = ConfigEntry(
+            "1 - General",
+            "Auto Merge Mod Hammers",
+            Toggle.Off,
+            "If On, merge registered craftable mod build hammers into Hammer and apply hammerLayout.on.yml. If Off, apply hammerLayout.off.yml to the original tools.",
+            order: 590);
+        _autoMergeHammers.SettingChanged += OnAutoMergeHammersChanged;
+
         _stackableStackMultiplier = ConfigEntry(
             "2 - Misc",
             "Stackable Stack Multiplier",
@@ -218,6 +239,15 @@ public class DataForgePlugin : BaseUnityPlugin
         _fireplaceFuelMultiplier.SettingChanged += OnFireplaceFuelSettingChanged;
         ClampFireplaceFuelMultiplier();
 
+        MovePanel = ConfigEntry(PanelSection, "Move Panel", Toggle.On, "Left-drag empty space in the build menu to move the panel.", synchronizedSetting: false);
+        ResizePanel = ConfigEntry(PanelSection, "Resize Panel", Toggle.On, "Drag the lower-right grip to resize the build menu.", synchronizedSetting: false);
+        PieceColumns = ConfigEntry(PanelSection, "Piece Columns", 12,
+            new ConfigDescription("Number of pieces per row. Icons resize to fit the width of the build menu.", new AcceptableValueRange<int>(BuildPanel.MinColumns, BuildPanel.MaxColumns)), synchronizedSetting: false);
+        PieceScroll = ConfigEntry(PanelSection, "Piece Scroll Mode", PieceScrollMode.Row,
+            "Mouse wheel distance in the build piece list per notch. Row moves one icon row, Page moves one viewport height, and Vanilla uses the original sensitivity.", synchronizedSetting: false);
+        PanelPosition = ConfigEntry(PanelSection, "Panel Position", UnityEngine.Vector2.zero, "Local offset from the original panel position.", synchronizedSetting: false);
+        PanelSizeOffset = ConfigEntry(PanelSection, "Panel Size Offset", UnityEngine.Vector2.zero, "Local offset from the original panel size.", synchronizedSetting: false);
+
         LocalizationOverrideManager.Initialize(ConfigSync);
         DataForgeIconSync.Initialize(ConfigSync);
         StatusEffectOverrideManager.Initialize(ConfigSync);
@@ -233,6 +263,7 @@ public class DataForgePlugin : BaseUnityPlugin
         AzuCraftyBoxesFuelGuard.Initialize(_harmony);
         CuisineConversionCompatibility.Initialize(_harmony);
         VneiUiCompatibility.Initialize(_harmony);
+        SearsCatalogCompatibility.Initialize();
         SetupWatcher();
 
         Config.Save();
@@ -245,6 +276,7 @@ public class DataForgePlugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        if (_autoMergeHammers != null) _autoMergeHammers.SettingChanged -= OnAutoMergeHammersChanged;
         if (_fireplaceFuelMultiplier != null)
             _fireplaceFuelMultiplier.SettingChanged -= OnFireplaceFuelSettingChanged;
         DataForgeLifecycleStep.Run(
@@ -289,6 +321,7 @@ public class DataForgePlugin : BaseUnityPlugin
         DataForgeLifecycleStep.Run(
             "source-of-truth event cleanup",
             () => ConfigSync.SourceOfTruthChanged -= OnSourceOfTruthChanged);
+        DataForgeLifecycleStep.Run("build panel cleanup", BuildPanel.Dispose);
         DataForgeLifecycleStep.Run("Harmony cleanup", _harmony.UnpatchSelf);
         DataForgeApi.Shutdown();
     }
@@ -392,8 +425,16 @@ public class DataForgePlugin : BaseUnityPlugin
         DataForgeFileWatcher.CancelPendingRecreate("piece");
     }
 
+    private bool pendingHammerModeReload;
+
     private void Update()
     {
+        if (pendingHammerModeReload)
+        {
+            pendingHammerModeReload = false;
+            if (!DataForgeWorldLifecycle.IsShuttingDown) PieceOverrideManager.ReloadSelectedHammerLayout();
+        }
+        PieceOverrideManager.ApplyPendingSyncedLayout();
         FireplaceFuelCapacity.Update();
         DataForgeIconSync.Update();
         VneiPrefabCleanupGuard.TryPatchVneiIndexAll(_harmony);
@@ -472,6 +513,7 @@ public class DataForgePlugin : BaseUnityPlugin
                 bool recipeOverridesEnabled = RecipeOverridesEnabled;
                 bool statusEffectOverridesEnabled = StatusEffectOverridesEnabled;
                 bool pieceOverridesEnabled = PieceOverridesEnabled;
+                bool autoMergeHammers = AutoMergeHammers;
                 int stackMultiplier = StackableStackMultiplier;
                 float weightMultiplier = ItemWeightMultiplier;
                 UpgradeMaterialScalingMode upgradeMaterialScaling = UpgradeMaterialScaling;
@@ -508,6 +550,8 @@ public class DataForgePlugin : BaseUnityPlugin
                     RecipeOverrideManager.RefreshComputedRequirementState();
                 }
 
+                if (autoMergeHammers != AutoMergeHammers)
+                    PieceOverrideManager.ReloadSelectedHammerLayout();
                 if (pieceOverridesEnabled != PieceOverridesEnabled)
                 {
                     PieceOverrideManager.ApplyCurrentConfiguration();
@@ -520,6 +564,18 @@ public class DataForgePlugin : BaseUnityPlugin
                 Log.LogError($"Error reloading configuration: {ex}");
             }
         }
+    }
+
+    private void OnAutoMergeHammersChanged(object sender, EventArgs args)
+    {
+        if (_configReloadInProgress) return;
+        // A configuration UI can change the live value and an external edit can restore
+        // the previous disk text before the debounced file watcher sees either write.
+        _lastConfigFileText = null;
+        if (!UsesLocalAuthorityFiles) return;
+        // ServerSync suppresses outbound custom values while processing an admin config update.
+        if (ConfigSync.ProcessingServerUpdate) pendingHammerModeReload = true;
+        else PieceOverrideManager.ReloadSelectedHammerLayout();
     }
 
     private void ApplyConfigChange(Action apply)

@@ -110,6 +110,10 @@
         <Reference Include="UnityEngine.ParticleSystemModule">
             <HintPath>$(CorlibPath)\UnityEngine.ParticleSystemModule.dll</HintPath>
         </Reference>
+        <Reference Include="UnityEngine.UIModule">
+            <HintPath>$(CorlibPath)\UnityEngine.UIModule.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
         <Reference Include="UnityEngine.UI">
             <HintPath>$(CorlibPath)\UnityEngine.UI.dll</HintPath>
         </Reference>
@@ -161,6 +165,13 @@
         <Compile Include="DataForgeApi.cs"/>
         <Compile Include="StatusEffectOverrideManager.cs"/>
         <Compile Include="PieceOverrideManager.cs"/>
+        <Compile Include="HammerLayout.cs"/>
+        <Compile Include="HammerLayoutFiles.cs"/>
+        <Compile Include="HammerLayoutManager.cs"/>
+        <Compile Include="HammerLayoutView.cs"/>
+        <Compile Include="SearsCatalogCompatibility.cs"/>
+        <Compile Include="BuildPanel.cs"/>
+        <Compile Include="PieceManagerUsageTags.cs"/>
     </ItemGroup>
     <ItemGroup>
         <Content Include=".gitignore"/>

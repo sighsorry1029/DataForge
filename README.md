@@ -37,11 +37,11 @@ fuel still exceeds the restored capacity. Destruction with blocked drops returns
 
 ## Start here
 
-1. Install DataForge and **BepInExPack Valheim 5.4.2351**. For multiplayer, install the same DataForge version on the server and every client.
+1. Install DataForge and **BepInExPack Valheim 5.4.2360**. For multiplayer, install the same DataForge version on the server and every client.
 2. Start a world, or start your dedicated server and let its game data load.
 3. Open `BepInEx/config/DataForge/` in that installation. If you use a mod manager, open the active profile's config folder.
-4. Find the entry you want in a reference file. Copy it into the matching edit file below.
-5. Keep the entry name, set `override: true`, and keep only the fields you want to change. Save the file. DataForge reloads supported changes automatically after a short delay.
+4. For recipes, items, pieces and effects, copy the entry name from the reference into its edit file. Set `override: true` and include the fields you want to change.
+5. For the Hammer menu, open the layout file for your merge setting and move the existing tab blocks or piece lines. Save the file to reload it.
 
 **In multiplayer, edit the host or dedicated server's files.** Connected clients use the server's settings, not their own local YAML.
 
@@ -51,7 +51,7 @@ fuel still exceeds the restored capacity. Destruction with blocked drops returns
 | Weight, damage, armor, food, or item visuals | `items.reference.yml` | `items.yml` | [Items](#items) |
 | Build costs, health, comfort, or production | `pieces.reference.yml` | `pieces.yml` | [Pieces](#pieces) |
 | Buffs, debuffs, or effect visuals | `effects.reference.yml` | `effects.yml` | [Effects](#effects) |
-| Build-tool categories | `pieceCategory.reference.yml` | `pieceCategory.yml` | [Categories](#categories) |
+| Hammer layout | `hammerLayout.reference.yml` | `hammerLayout.off.yml` or `hammerLayout.on.yml` | [Hammer layout](#hammer-layout) |
 
 For a first edit, put this in `items.yml` to make Wood lighter and stack to 100:
 
@@ -94,7 +94,7 @@ To refresh references after loading or changing your modpack:
 dataforge:refer all
 ```
 
-You can also use `item`, `recipe`, `piece`, `effect`, `pieceCategory`, or `material` instead of `all`. Run commands after game data is ready. A remote player must be in the server's `adminlist.txt`; commands write files on the server, and detailed results appear in its console.
+You can also use `item`, `recipe`, `piece`, `effect`, `hammerLayout`, or `material` instead of `all`. Run commands after game data is ready. A remote player must be in the server's `adminlist.txt`; commands write files on the server, and detailed results appear in its console.
 
 ## Recipes
 
@@ -264,7 +264,7 @@ Edit `pieces.yml` for buildable objects such as walls, furniture, chests, and pr
 ### Change a build cost and health
 
 ```yaml
-- piece: wood_wall
+- piece: woodwall
   override: true
   needStation: None
   health: 250
@@ -278,8 +278,6 @@ Piece resource values are **amount, recover on removal**. They are different fro
 | --- | --- |
 | `needStation` | Station required to build the piece. Use a station prefab name or `None`. |
 | `pieceTable` | Build tool that contains the piece, such as `Hammer`. |
-| `category` | Exact category name. An unknown name creates a category. |
-| `sortOrder` | Position within its build category. |
 | `comfort` | Comfort value, comfort group. Copy the group name from the full file. |
 | `container` | Inventory width, height; for example `10, 4`. Requires an existing container. |
 | `remove: true` | Hide the piece from build lists; does not delete placed pieces. |
@@ -316,29 +314,52 @@ These conversions consume the station's configured fuel. Applying smelter settin
 
 The full file also covers `cookingStation`, `fermenter`, `sapCollector`, `beehive`, `stationExtension`, and `craftingStation`. Most component settings require that component to exist. `stationExtension` and `craftingStation` can also add their component. `stationExtension: None` disables an extension. A container cannot shrink along an axis while it holds items or is in use.
 
-### Categories
+### Hammer layout
 
-Edit `pieceCategory.yml` to order categories or move whole categories between build tools. Start with the exact tool and category names in `pieceCategory.reference.yml`:
+In the Valheim 1.0 build menu, left-drag any empty area to move the window, including the space below the last row of pieces. Use the mouse wheel to scroll. Drags starting on a piece, tab, or other control keep their usual behavior. Drag the lower-right grip to resize the window. The slider beside it sets **Piece Columns** from 5 to 20 (default **12**). Widen the window for larger icons or choose more columns to see more pieces per row. Each full row fits the list width up to the scrollbar gutter.
+
+Each player saves these preferences locally under **3 - Build Panel**. Turn off **Move Panel** or **Resize Panel** to lock that adjustment. To reset the window and grid, set **Panel Position** and **Panel Size Offset** to zero and **Piece Columns** to 12. With SearsCatalog installed, its saved window is the starting point for DataForge's adjustments.
+
+**Piece Scroll Mode** sets how far one mouse wheel notch moves the piece list. **Row** (default) moves one row at the current icon size. **Page** moves the full height of the visible list. **Vanilla** uses the menu's original wheel sensitivity. You can switch modes with the menu open. The category list keeps its own scrolling behavior.
+
+After the world loads, DataForge writes two complete, editable layouts in the host or server's config folder. **Auto Merge Mod Hammers** in `sighsorry.DataForge.cfg` selects which file the game uses. Each mode remembers its own edits.
+
+| File | Contents |
+| --- | --- |
+| `hammerLayout.off.yml` | Each tool starts with its own pieces. This is the default mode. |
+| `hammerLayout.on.yml` | Eligible mod hammers start merged into the vanilla Hammer. Edit their pieces under `Hammer`. |
+| `hammerLayout.reference.yml` | A generated list of the original tools, tabs and pieces, before either mode's edits or automatic merging. |
+
+To move a tab, cut its entire block (from `id` through its last piece) and paste it in the new position. To move a piece, cut its prefab name from one tab's `pieces` and paste it into another tab of the same tool. Copy the line to keep it in both tabs. For example, to move the wood chest from Furniture to Decor and keep it in Storage, cut `- piece_chest_wood` from Furniture, paste it first under Decor, and leave its Storage entry in place.
+
+This excerpt shows a new tab with two pieces in display order. Insert it into the existing `tabs` list at the position you want.
 
 ```yaml
-Hammer:
-  - Misc
-  - Furniture
-  - Furniture: GB_Parchment_Tool
-  - Stone Building: GB_Parchment_Tool
-GB_Parchment_Tool: []
+    - id: Workshop
+      label: Workshop
+      pieces:
+        - piece_workbench
+        - piece_chest_wood
 ```
 
-This example requires `GB_Parchment_Tool`. It moves that tool's `Furniture` and `Stone Building` categories into the Hammer. An existing destination category with the same exact name is merged, so Furniture does not need a second tab.
+- If an older piece file contains `sortOrder`, DataForge warns once when it reads that file and still applies the other fields. To change display order, move the piece line in the active `hammerLayout.on.yml` or `hammerLayout.off.yml`.
+- Edit `label` to change a tab's display name. Keep the original `id` for an existing tab, including any leading `$`.
+- Delete a tab block to hide that row. Delete a piece line to hide it in that row. `tabs: []` hides the tool's configured rows. **Show All** and player unlock requirements still apply.
+- After installing or removing building mods, load the world. DataForge adds newly registered pieces to their default tabs and removes entries for uninstalled pieces in both modes. Existing entries keep their order. Leave the reference file in place so DataForge can distinguish newly installed pieces from pieces you already hid.
+- To restore one mode's defaults, replace that mode's entire file with `{}` and save. Invalid YAML stays on disk for correction. Automatic file updates resume once both files are valid. A catalog update that rewrites a file can remove YAML comments.
+- Save the active file to update the menu and connected players. Only pieces available to that player on that tool appear. Tabs with no available pieces stay hidden.
 
-- Names are **case-sensitive**. Copy them from the reference, not just the visible menu label.
-- Listed categories come first. Unlisted categories keep their relative order afterward.
-- Add a label with `Furniture, My furniture` or `Furniture, $hud_furniture`. Labels can also go before the colon in a move entry.
-- `GB_Parchment_Tool: []` does not move anything by itself. The move entries do the work.
-- A `pieceTable` assignment in `pieces.yml` takes priority over a whole-category move.
-- Removing a move restores the original membership. The reference continues to describe the original tools and categories.
+**Moving pieces between tools.** To transfer an entire tool manually, add `import: [GB_Parchment_Tool]` under `Hammer`, alongside the existing `tabs`. To transfer just its Furniture group, add this field under `Hammer`:
 
-The visible `Categories` filters, including Flooring, Walls, and Roofing, are not all editable build-tool categories. Use the names listed in `pieceCategory.reference.yml`. DataForge handles matching duplicate filters during explicit category moves; a similar display label alone does not make two categories equivalent. `Feasts`, `Food`, and `Meads` are ignored by category configuration. Homestead's own category remains managed by Homestead.
+```yaml
+  pieceCategories:
+    - Furniture, $hud_furniture
+    - Furniture: GB_Parchment_Tool
+```
+
+`pieceCategories` selects build-table groups for transfer. The `tabs` list controls the rows players see. An explicit `pieceTable` assignment in `pieces.yml` takes priority. Automatic merging skips shared, simplified and restricted tools, including the Hoe, Cultivator and Serving Tray.
+
+**Advanced piece groups.** Set `category` in `pieces.yml` only when you want to change a prefab’s internal build group, for example to include it in a Furniture group transfer. To put its icon under Decor, move its line to the Decor tab in the active hammer layout. DataForge reserves Feasts, Food and Meads, and leaves Homestead’s category under that mod’s control.
 
 ## Effects
 

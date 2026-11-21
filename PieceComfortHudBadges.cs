@@ -22,6 +22,8 @@ internal static class PieceComfortHudBadges
     private static bool AnyStationExtensionHighlightVisible;
     private static readonly AccessTools.FieldRef<BuildUi, List<BuildUiPieceButton>> BuildButtons =
         AccessTools.FieldRefAccess<BuildUi, List<BuildUiPieceButton>>("m_pieceButtons");
+    private static readonly AccessTools.FieldRef<BuildUi, ScrollRect> PieceScroll =
+        AccessTools.FieldRefAccess<BuildUi, ScrollRect>("m_pieceScrollRect");
     private static readonly AccessTools.FieldRef<Hud, Piece> HoveredPiece =
         AccessTools.FieldRefAccess<Hud, Piece>("m_hoveredPiece");
 
@@ -42,9 +44,23 @@ internal static class PieceComfortHudBadges
     internal static void RefreshBuildUi(BuildUi buildUi)
     {
         if (buildUi == null || !buildUi.isActiveAndEnabled || Hud.instance == null || Player.m_localPlayer == null) return;
-        foreach (BuildUiPieceButton button in BuildButtons(buildUi))
+        var nativeButtons = BuildButtons(buildUi);
+        // SearsCatalog binds its own visible pool under the scroll content, outside the native button list.
+        var scroll = SearsCatalogCompatibility.Installed ? PieceScroll(buildUi) : null;
+        Transform? content = scroll ? scroll.content : null;
+        if (content != null)
         {
-            if (button != null && button.gameObject.activeSelf) RefreshBuildButton(button);
+            for (int i = 0; i < content.childCount; i++)
+            {
+                var child = content.GetChild(i);
+                if (child.gameObject.activeInHierarchy && child.TryGetComponent(out BuildUiPieceButton pooled))
+                    RefreshBuildButton(pooled);
+            }
+        }
+        foreach (BuildUiPieceButton button in nativeButtons)
+        {
+            if (button != null && button.gameObject.activeSelf && (content == null || button.transform.parent != content))
+                RefreshBuildButton(button);
         }
     }
 

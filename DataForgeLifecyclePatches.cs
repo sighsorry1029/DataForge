@@ -266,7 +266,7 @@ internal static class DataForgePieceDungeonDbStartPatch
 internal static class DataForgeGameStartPatch
 {
     [HarmonyPriority(Priority.Last)]
-    private static void Postfix()
+    private static void Postfix(Game __instance)
     {
         if (DataForgeWorldLifecycle.IsShuttingDown)
         {
@@ -274,6 +274,7 @@ internal static class DataForgeGameStartPatch
         }
 
         DataForgeWorldLifecycle.MarkGameStarted();
+        __instance.StartCoroutine(PieceOverrideManager.FinishLayoutStartup(__instance));
         DataForgeLifecycleStep.Run(
             "localization game-start apply",
             LocalizationOverrideManager.ApplyCurrentLocalization);
