@@ -15,6 +15,7 @@ internal static class Program
         Run(nameof(ChangeTrackerScopesChangedKeys), ChangeTrackerScopesChangedKeys);
         Run(nameof(ChangeTrackerHandlesLayeredEntries), ChangeTrackerHandlesLayeredEntries);
         Run(nameof(ChangeTrackerHandlesEmptyAndReaddedEntries), ChangeTrackerHandlesEmptyAndReaddedEntries);
+        Run(nameof(ChangeTrackerCoalescesUnconsumedSnapshots), ChangeTrackerCoalescesUnconsumedSnapshots);
         Run(nameof(CloneOrderPlacesSourcesBeforeDependents), CloneOrderPlacesSourcesBeforeDependents);
         Run(nameof(CloneOrderBlocksCyclesAndTheirDependents), CloneOrderBlocksCyclesAndTheirDependents);
         Run(nameof(CloneOrderBlocksSelfCycles), CloneOrderBlocksSelfCycles);
@@ -86,6 +87,34 @@ internal static class Program
         tracker.RequireFullApply();
         tracker.SetEntries(Array.Empty<TestEntry>());
         Assert(tracker.ConsumeChangedKeys() == null, "A required full apply must survive the next snapshot update.");
+    }
+
+    private static void ChangeTrackerCoalescesUnconsumedSnapshots()
+    {
+        var tracker = CreateTracker();
+        tracker.SetEntries(new[] { Entry("A", "one"), Entry("B", "one") });
+        Assert(tracker.ConsumeChangedKeys() == null, "The first apply must be full.");
+
+        tracker.SetEntries(new[] { Entry("A", "two"), Entry("B", "one") });
+        tracker.SetEntries(new[] { Entry("A", "two"), Entry("B", "two") });
+        AssertKeys(tracker.ConsumeChangedKeys(), "A", "B");
+
+        // A removal stays pending across a replay, but undoing it before consumption is a no-op.
+        var onlyB = new[] { Entry("B", "two") };
+        tracker.SetEntries(onlyB);
+        tracker.SetEntries(onlyB);
+        AssertKeys(tracker.ConsumeChangedKeys(), "A");
+        tracker.SetEntries(Array.Empty<TestEntry>());
+        tracker.SetEntries(onlyB);
+        AssertKeys(tracker.ConsumeChangedKeys());
+        Assert(tracker.ConsumeChangedKeys() == null, "A refresh without a new snapshot must be full.");
+
+        tracker.SetEntries(Array.Empty<TestEntry>());
+        tracker.RequireFullApply();
+        tracker.SetEntries(new[] { Entry("A", "three") });
+        Assert(tracker.ConsumeChangedKeys() == null, "A forced full apply must take the latest snapshot.");
+        tracker.SetEntries(new[] { Entry("A", "three") });
+        AssertKeys(tracker.ConsumeChangedKeys());
     }
 
     private static void CloneOrderPlacesSourcesBeforeDependents()

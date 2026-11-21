@@ -7,9 +7,8 @@ internal sealed class DomainEntryChangeTracker<TEntry>
 {
     private readonly Func<TEntry, string?> _keySelector;
     private readonly Func<IReadOnlyList<TEntry>, string> _signatureBuilder;
-    private Dictionary<string, string> _signatures = new(StringComparer.OrdinalIgnoreCase);
-    private HashSet<string>? _pendingChangedKeys;
-    private bool _forceNextFullApply = true;
+    private Dictionary<string, string> _latestSignatures = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string>? _lastConsumedSignatures;
 
     internal DomainEntryChangeTracker(
         Func<TEntry, string?> keySelector,
@@ -21,38 +20,24 @@ internal sealed class DomainEntryChangeTracker<TEntry>
 
     internal void SetEntries(IReadOnlyList<TEntry> entries)
     {
-        Dictionary<string, string> signatures = BuildSignatures(entries);
-        if (!_forceNextFullApply)
-        {
-            _pendingChangedKeys = GetChangedKeys(_signatures, signatures);
-        }
-
-        _signatures = signatures;
+        _latestSignatures = BuildSignatures(entries);
     }
 
     internal HashSet<string>? ConsumeChangedKeys()
     {
-        if (_forceNextFullApply)
-        {
-            _forceNextFullApply = false;
-            _pendingChangedKeys = null;
-            return null;
-        }
-
-        if (_pendingChangedKeys == null)
-        {
-            return null;
-        }
-
-        HashSet<string> changedKeys = _pendingChangedKeys;
-        _pendingChangedKeys = null;
+        // SetEntries creates a fresh snapshot even for a replay. The same instance
+        // means a refresh without a new snapshot, which callers treat as a full apply.
+        var previous = _lastConsumedSignatures;
+        HashSet<string>? changedKeys = previous == null || ReferenceEquals(previous, _latestSignatures)
+            ? null
+            : GetChangedKeys(previous, _latestSignatures);
+        _lastConsumedSignatures = _latestSignatures;
         return changedKeys;
     }
 
     internal void RequireFullApply()
     {
-        _forceNextFullApply = true;
-        _pendingChangedKeys = null;
+        _lastConsumedSignatures = null;
     }
 
     private Dictionary<string, string> BuildSignatures(IReadOnlyList<TEntry> entries)
