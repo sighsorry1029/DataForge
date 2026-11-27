@@ -58,6 +58,30 @@ internal static class DomainChecks
             return false;
         }
 
+        // Use GetAmount from the original game assembly as the input to DataForge's cost calculation.
+        object kromIron = Build(Read("Iron: 30, 15"));
+        MethodInfo getAmount = kromIron.GetType().GetMethod("GetAmount")!;
+        MethodInfo scale = mod.GetType("DataForge.DataForgeRequirementGetAmountPatch", true)!
+            .GetMethod("ScaleOrdinaryUpgradeCost", members)!;
+        Type modeType = scale.GetParameters()[2].ParameterType;
+        int Scaled(object resource, string mode, int quality, int? externalCost = null)
+        {
+            int cost = externalCost ?? (int)getAmount.Invoke(resource, new object[] { quality })!;
+            return (int)scale.Invoke(null, new[] { resource, quality, Enum.Parse(modeType, mode), cost })!;
+        }
+        void CheckCurve(string mode, params int[] costs) =>
+            Assert(Enumerable.Range(1, costs.Length).Select(q => Scaled(kromIron, mode, q)).SequenceEqual(costs),
+                $"Unexpected {mode} cost for Krom's iron");
+
+        CheckCurve("Vanilla", 30, 15, 30, 60, 67, 75);
+        CheckCurve("Flat", 30, 15, 15, 15, 15, 15);
+        CheckCurve("Reduced", 30, 15, 23, 30, 38, 45);
+        Assert(Scaled(kromIron, "Flat", 4, externalCost: 45) == 45, "Overwrote another mod's quality-4 price");
+        object upgraderOnly = Build(Read("upgrade: CustomIdol"));
+        upgraderOnly.GetType().GetField("m_amount")!.SetValue(upgraderOnly, 0);
+        upgraderOnly.GetType().GetField("m_amountPerLevel")!.SetValue(upgraderOnly, 2);
+        Assert(Scaled(upgraderOnly, "Flat", 4) == 8, "Scaled an Upgrader-only ingredient");
+
         object regular = Read("Iron: 20, 10");
         Assert((int)Get(regular, "Amount")! == 20 && (int)Get(regular, "AmountPerLevel")! == 10, "Resource tuple changed");
         Assert(requirement.GetProperty("UpgraderResource", members) == null, "Resource classification remains exposed as tuple metadata");

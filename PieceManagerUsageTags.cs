@@ -41,13 +41,14 @@ internal sealed class PieceManagerUsageTags
 
     private static List<Provider> FindProviders()
     {
+        const BindingFlags registryFlags = BindingFlags.DeclaredOnly | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         var found = new List<Provider>();
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
             try
             {
                 var manager = assembly.GetType("PieceManager.PiecePrefabManager");
-                if (manager == null || AccessTools.DeclaredField(manager, "CustomUsageTags")?.GetValue(null)
+                if (manager == null || manager.GetField("CustomUsageTags", registryFlags)?.GetValue(null)
                         is not IDictionary<string, Piece.UsageTagFlags> tags) continue;
                 var token = AccessTools.DeclaredMethod(manager, "GetCategoryToken", new[] { typeof(string) });
                 if (token == null || !token.IsStatic || token.ReturnType != typeof(string)) continue;

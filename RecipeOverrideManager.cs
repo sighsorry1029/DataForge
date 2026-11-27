@@ -1573,33 +1573,8 @@ internal static class RecipeOverrideManager
         return true;
     }
 
-    internal static void ApplyUpgradeMaterialScaling(Piece.Requirement requirement, int qualityLevel, ref int result)
-    {
-        DataForgePlugin.UpgradeMaterialScalingMode mode = DataForgePlugin.UpgradeMaterialScaling;
-        if (mode == DataForgePlugin.UpgradeMaterialScalingMode.Vanilla ||
-            qualityLevel <= 1 ||
-            result <= 0 ||
-            requirement.m_amountPerLevel <= 0 ||
-            ExactQualityRequirements.TryGetValue(requirement, out _))
-        {
-            return;
-        }
-
-        long amountPerLevel = requirement.m_amountPerLevel;
-        long vanillaAmount = amountPerLevel * (qualityLevel - 1L);
-        if (vanillaAmount > int.MaxValue || result != (int)vanillaAmount)
-        {
-            return;
-        }
-
-        long scaledAmount = mode switch
-        {
-            DataForgePlugin.UpgradeMaterialScalingMode.Flat => amountPerLevel,
-            DataForgePlugin.UpgradeMaterialScalingMode.Reduced => (amountPerLevel * qualityLevel + 1L) / 2L,
-            _ => result
-        };
-        result = (int)Math.Min(int.MaxValue, scaledAmount);
-    }
+    internal static bool HasExactQuality(Piece.Requirement requirement) =>
+        ExactQualityRequirements.TryGetValue(requirement, out _);
 
     private static int? DetectExactQuality(Piece.Requirement requirement, int maxQuality)
     {
@@ -2874,7 +2849,30 @@ internal static class DataForgeRequirementGetAmountPatch
 
     private static void Postfix(Piece.Requirement __instance, int qualityLevel, ref int __result)
     {
-        RecipeOverrideManager.ApplyUpgradeMaterialScaling(__instance, qualityLevel, ref __result);
+        int scaled = ScaleOrdinaryUpgradeCost(__instance, qualityLevel, DataForgePlugin.UpgradeMaterialScaling, __result);
+        if (scaled != __result && !RecipeOverrideManager.HasExactQuality(__instance))
+            __result = scaled;
+    }
+
+    private static int ScaleOrdinaryUpgradeCost(Piece.Requirement requirement, int qualityLevel,
+        DataForgePlugin.UpgradeMaterialScalingMode mode, int cost)
+    {
+        int baseCost = requirement.m_amountPerLevel;
+        if (mode == DataForgePlugin.UpgradeMaterialScalingMode.Vanilla || qualityLevel <= 1 ||
+            cost <= 0 || baseCost <= 0 || requirement.m_upgraderResource)
+            return cost;
+
+        // Match the game's float multiplication and floor so a modded price is preserved.
+        float multiplier = qualityLevel < 4 ? qualityLevel - 1 : 4f + (qualityLevel - 4) * 0.5f;
+        if (cost != Math.Floor(multiplier * baseCost))
+            return cost;
+
+        return mode switch
+        {
+            DataForgePlugin.UpgradeMaterialScalingMode.Flat => baseCost,
+            DataForgePlugin.UpgradeMaterialScalingMode.Reduced => (int)Math.Min(int.MaxValue, ((long)baseCost * qualityLevel + 1) / 2),
+            _ => cost
+        };
     }
 }
 

@@ -19,7 +19,7 @@ namespace DataForge;
 public class DataForgePlugin : BaseUnityPlugin
 {
     internal const string ModName = "DataForge";
-    internal const string ModVersion = "1.4.0";
+    internal const string ModVersion = "1.4.1";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -61,7 +61,8 @@ public class DataForgePlugin : BaseUnityPlugin
 
     internal const string PanelSection = "3 - Build Panel";
     internal static ConfigEntry<Toggle> MovePanel = null!;
-    internal static ConfigEntry<Toggle> ResizePanel = null!;
+    internal static ConfigEntry<PanelButtonMode> PanelButtons = null!;
+    internal static ConfigEntry<Toggle> PanelLocked = null!;
     internal static ConfigEntry<int> PieceColumns = null!;
     internal static ConfigEntry<PieceScrollMode> PieceScroll = null!;
     internal static ConfigEntry<UnityEngine.Vector2> PanelPosition = null!;
@@ -81,6 +82,7 @@ public class DataForgePlugin : BaseUnityPlugin
     }
 
     internal enum PieceScrollMode { Row, Page, Vanilla }
+    internal enum PanelButtonMode { Off = 0, On = 1, Auto = 2 }
 
     internal static bool IsSourceOfTruth => ConfigSync.IsSourceOfTruth;
     internal static bool UsesLocalAuthorityFiles => IsSourceOfTruth && !IsRemoteServerClient;
@@ -172,7 +174,7 @@ public class DataForgePlugin : BaseUnityPlugin
         _autoMergeHammers = ConfigEntry(
             "1 - General",
             "Auto Merge Mod Hammers",
-            Toggle.Off,
+            Toggle.On,
             "If On, merge registered craftable mod build hammers into Hammer and apply hammerLayout.on.yml. If Off, apply hammerLayout.off.yml to the original tools.",
             order: 590);
         _autoMergeHammers.SettingChanged += OnAutoMergeHammersChanged;
@@ -201,7 +203,7 @@ public class DataForgePlugin : BaseUnityPlugin
             "2 - Misc",
             "Upgrade Material Scaling",
             UpgradeMaterialScalingMode.Vanilla,
-            "Controls standard per-level upgrade material costs globally. Vanilla uses amount x (target quality - 1), Flat always uses the configured upgrade amount, and Reduced uses ceil(amount x target quality / 2). Exact-quality requirements are unchanged.",
+            "Controls ordinary upgrade material costs. Vanilla follows the game's curve (1x, 2x, 4x at qualities 2, 3, 4). Flat uses the base upgrade amount at every quality. Reduced uses half the target quality times the base amount, rounded up. Exact-quality and Upgrader-only materials keep their own costs.",
             order: 350);
         _upgradeMaterialScaling.SettingChanged += (_, _) => ApplyConfigChange(RecipeOverrideManager.RefreshComputedRequirementState);
 
@@ -239,14 +241,16 @@ public class DataForgePlugin : BaseUnityPlugin
         _fireplaceFuelMultiplier.SettingChanged += OnFireplaceFuelSettingChanged;
         ClampFireplaceFuelMultiplier();
 
-        MovePanel = ConfigEntry(PanelSection, "Move Panel", Toggle.On, "Left-drag empty space in the build menu to move the panel.", synchronizedSetting: false);
-        ResizePanel = ConfigEntry(PanelSection, "Resize Panel", Toggle.On, "Drag the lower-right grip to resize the build menu.", synchronizedSetting: false);
-        PieceColumns = ConfigEntry(PanelSection, "Piece Columns", 12,
-            new ConfigDescription("Number of pieces per row. Icons resize to fit the width of the build menu.", new AcceptableValueRange<int>(BuildPanel.MinColumns, BuildPanel.MaxColumns)), synchronizedSetting: false);
+        PanelButtons = ConfigEntry(PanelSection, "Panel Buttons", PanelButtonMode.On,
+            "Show the reset, lock, column and resize controls. Auto reveals the pair near the pointer. Off hides both pairs.", synchronizedSetting: false);
         PieceScroll = ConfigEntry(PanelSection, "Piece Scroll Mode", PieceScrollMode.Row,
             "Mouse wheel distance in the build piece list per notch. Row moves one icon row, Page moves one viewport height, and Vanilla uses the original sensitivity.", synchronizedSetting: false);
-        PanelPosition = ConfigEntry(PanelSection, "Panel Position", UnityEngine.Vector2.zero, "Local offset from the original panel position.", synchronizedSetting: false);
-        PanelSizeOffset = ConfigEntry(PanelSection, "Panel Size Offset", UnityEngine.Vector2.zero, "Local offset from the original panel size.", synchronizedSetting: false);
+        MovePanel = HiddenPanelSetting("Move Panel", Toggle.On, "Allow dragging empty space to move the unlocked build panel.");
+        PanelLocked = HiddenPanelSetting("Panel Locked", Toggle.Off, "Keep the panel position and size fixed.");
+        PieceColumns = HiddenPanelSetting("Piece Columns", 12, "Number of pieces per row.",
+            new AcceptableValueRange<int>(BuildPanel.MinColumns, BuildPanel.MaxColumns));
+        PanelPosition = HiddenPanelSetting("Panel Position", UnityEngine.Vector2.zero, "Local offset from the original panel position.");
+        PanelSizeOffset = HiddenPanelSetting("Panel Size Offset", UnityEngine.Vector2.zero, "Local offset from the original panel size.");
 
         LocalizationOverrideManager.Initialize(ConfigSync);
         DataForgeIconSync.Initialize(ConfigSync);
@@ -622,6 +626,10 @@ public class DataForgePlugin : BaseUnityPlugin
             return null;
         }
     }
+
+    private ConfigEntry<T> HiddenPanelSetting<T>(string name, T value, string description, AcceptableValueBase? range = null) =>
+        ConfigEntry(PanelSection, name, value,
+            new ConfigDescription(description, range, new ConfigurationManagerAttributes { Browsable = false }), synchronizedSetting: false);
 
     private ConfigEntry<T> ConfigEntry<T>(
         string group,

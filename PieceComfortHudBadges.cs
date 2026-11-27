@@ -24,6 +24,8 @@ internal static class PieceComfortHudBadges
         AccessTools.FieldRefAccess<BuildUi, List<BuildUiPieceButton>>("m_pieceButtons");
     private static readonly AccessTools.FieldRef<BuildUi, ScrollRect> PieceScroll =
         AccessTools.FieldRefAccess<BuildUi, ScrollRect>("m_pieceScrollRect");
+    private static readonly AccessTools.FieldRef<BuildUi, BuildUiPieceButton> HoveredButton =
+        AccessTools.FieldRefAccess<BuildUi, BuildUiPieceButton>("m_currentHoveredPieceButton");
     private static readonly AccessTools.FieldRef<Hud, Piece> HoveredPiece =
         AccessTools.FieldRefAccess<Hud, Piece>("m_hoveredPiece");
 
@@ -45,6 +47,7 @@ internal static class PieceComfortHudBadges
     {
         if (buildUi == null || !buildUi.isActiveAndEnabled || Hud.instance == null || Player.m_localPlayer == null) return;
         var nativeButtons = BuildButtons(buildUi);
+        Piece? hovered = GetHoveredPiece(buildUi);
         // SearsCatalog binds its own visible pool under the scroll content, outside the native button list.
         var scroll = SearsCatalogCompatibility.Installed ? PieceScroll(buildUi) : null;
         Transform? content = scroll ? scroll.content : null;
@@ -54,17 +57,28 @@ internal static class PieceComfortHudBadges
             {
                 var child = content.GetChild(i);
                 if (child.gameObject.activeInHierarchy && child.TryGetComponent(out BuildUiPieceButton pooled))
-                    RefreshBuildButton(pooled);
+                    RefreshBuildButton(pooled, hovered);
             }
         }
         foreach (BuildUiPieceButton button in nativeButtons)
         {
             if (button != null && button.gameObject.activeSelf && (content == null || button.transform.parent != content))
-                RefreshBuildButton(button);
+                RefreshBuildButton(button, hovered);
         }
     }
 
-    internal static void RefreshBuildButton(BuildUiPieceButton button)
+    private static Piece? GetHoveredPiece(BuildUi buildUi)
+    {
+        // Tag navigation can clear the button without clearing the HUD's last hovered piece.
+        // A pooled button can also be rebound while the HUD still describes the original piece.
+        var hud = Hud.instance;
+        return buildUi && HoveredButton(buildUi) && hud ? HoveredPiece(hud) : null;
+    }
+
+    internal static void RefreshBuildButton(BuildUiPieceButton button, BuildUi buildUi) =>
+        RefreshBuildButton(button, GetHoveredPiece(buildUi));
+
+    private static void RefreshBuildButton(BuildUiPieceButton button, Piece? hovered)
     {
         Hud hud = Hud.instance;
         Player player = Player.m_localPlayer;
@@ -85,7 +99,6 @@ internal static class PieceComfortHudBadges
         }
         else HideBadge(root);
 
-        Piece hovered = HoveredPiece(hud);
         bool hoverVisible = hovered != null && !VeiledRecipesSoftCompat.ShouldMaskPiece(player, hovered);
         bool sameGroup = visible && hoverVisible && piece != null && hovered != null && DataForgePlugin.ShowPieceComfortInHammer &&
             piece.m_comfort > 0 && hovered.m_comfort > 0 && hovered.m_comfortGroup != Piece.ComfortGroup.None &&
@@ -674,7 +687,8 @@ internal static class DataForgeHudUpdatePieceListComfortBadgePatch
 [HarmonyPatch(typeof(BuildUiPieceButton), nameof(BuildUiPieceButton.Setup))]
 internal static class DataForgeBuildButtonComfortBadgePatch
 {
-    private static void Postfix(BuildUiPieceButton __instance) => PieceComfortHudBadges.RefreshBuildButton(__instance);
+    private static void Postfix(BuildUiPieceButton __instance, BuildUi buildUi) =>
+        PieceComfortHudBadges.RefreshBuildButton(__instance, buildUi);
 }
 
 [HarmonyPatch(typeof(BuildUi), "UpdatePieceButtons")]
@@ -687,4 +701,17 @@ internal static class DataForgeBuildListComfortBadgePatch
 internal static class DataForgeBuildHoverComfortBadgePatch
 {
     private static void Postfix(BuildUi __instance) => PieceComfortHudBadges.RefreshBuildUi(__instance);
+}
+
+[HarmonyPatch(typeof(BuildUi), "OnNavigatedToTag", typeof(int))]
+internal static class DataForgeBuildTagComfortBadgePatch
+{
+    private static void Prefix(BuildUiPieceButton ___m_currentHoveredPieceButton, out bool __state) =>
+        __state = ___m_currentHoveredPieceButton;
+
+    private static void Postfix(BuildUi __instance, BuildUiPieceButton ___m_currentHoveredPieceButton, bool __state)
+    {
+        if (__state && !___m_currentHoveredPieceButton)
+            PieceComfortHudBadges.RefreshBuildUi(__instance);
+    }
 }

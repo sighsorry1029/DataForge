@@ -45,6 +45,7 @@ internal static class SearsCatalogCompatibility
     // Bound once per open menu. Only the live renderer may change pooled cell geometry.
     internal sealed class PanelGrid
     {
+        private readonly object renderer;
         private readonly Func<Vector2, object> setSize;
         private readonly Action updatePool;
         private readonly Func<Vector2> itemSize;
@@ -65,6 +66,7 @@ internal static class SearsCatalogCompatibility
             var flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
             if (!ReferenceEquals(type.GetProperty("ScrollRect", flags)?.GetValue(grid), scroll))
                 throw new InvalidOperationException("Unexpected SearsCatalog scroll view");
+            renderer = grid;
             T Bind<T>(MethodInfo? method) where T : Delegate =>
                 (T)(method ?? throw new MissingMethodException(type.FullName, typeof(T).Name)).CreateDelegate(typeof(T), grid);
             itemSize = Bind<Func<Vector2>>(type.GetProperty("ItemSize", flags)?.GetGetMethod());
@@ -100,6 +102,7 @@ internal static class SearsCatalogCompatibility
 
         internal void Reflow(Vector2 size, bool viewportChanged, bool restore = false)
         {
+            if (restore && !ReferenceEquals(renderer, pieceGrid?.GetValue(null))) return;
             if (itemSize() != size)
             {
                 setSize(size);

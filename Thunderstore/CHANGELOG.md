@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1
+
+- Eligible mod hammers now merge into the vanilla Hammer by default. Set **Auto Merge Mod Hammers** to **Off** to keep the tools separate. Existing settings keep their saved value.
+- Hammer layouts replace `pieceCategory.yml`. Edit `hammerLayout.on.yml` or `hammerLayout.off.yml` to move pieces and reorder tabs or pieces within a tab. Both layouts account for installed and removed pieces. `hammerLayout.reference.yml` lists the original tools and tabs. Move any ordering from the retired `pieces.yml` field `sortOrder` into the active layout.
+- Move, resize, lock, or reset the build panel in game. Scroll over the column count to fit 5–20 columns. The piece list scrolls one row by default, with page and vanilla scrolling available in the client settings. The README includes a GIF of the panel controls.
+- Updated build-menu integration with SearsCatalog's pooled grid and search. Comfort and station-extension highlights now clear when controller navigation leaves a piece. Embedded PieceManager versions without custom usage tags are skipped quietly.
+- Fixed **Flat** and **Reduced** upgrade costs at quality 4 and above on Valheim 1.0.30. For example, upgrading Krom to quality 4 costs 15 iron on Flat, 30 on Reduced, and 60 on Vanilla. Upgrader-only and exact-quality materials keep their own costs.
+- Fixed missed YAML changes when several configuration updates arrive before the previous changes have been applied.
+- Updated the package dependency to BepInExPack Valheim 5.4.2360.
+
 ## 1.4.0
 
 - Reapply explicit cooking and fermentation conversion overrides after ValheimCuisine reloads, including unchanged synchronized settings. Existing facility contents, progress, fuel and saved state are not reset.
