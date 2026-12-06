@@ -49,6 +49,14 @@ internal static class DataForgeResourceMap
         });
     }
 
+    // Refresh once before enumerating a reference or scaffold. All its rows use the
+    // same map, and edits are picked up on the next generation, even on tier cache hits.
+    internal static void PrepareForSorting()
+    {
+        EnsureLoaded();
+        EnsureObjectDbCacheFresh();
+    }
+
     internal static string BuildItemSortKey(string? itemName, int tierSortValue, string name)
     {
         DataForgeItemSortGroup group = GetItemSortGroup(itemName);
@@ -64,7 +72,6 @@ internal static class DataForgeResourceMap
 
     private static DataForgeItemSortGroup GetItemSortGroup(string? itemName)
     {
-        EnsureObjectDbCacheFresh();
         string cacheKey = CleanPrefabName(itemName);
         if (cacheKey.Length > 0 && ItemSortGroupCache.TryGetValue(cacheKey, out DataForgeItemSortGroup cachedGroup))
         {
@@ -83,7 +90,6 @@ internal static class DataForgeResourceMap
 
     internal static int GetItemTierSortValue(string? itemName)
     {
-        EnsureObjectDbCacheFresh();
         string cacheKey = CleanPrefabName(itemName);
         if (cacheKey.Length > 0 && ItemTierSortValueCache.TryGetValue(cacheKey, out int cachedSortValue))
         {
@@ -145,7 +151,6 @@ internal static class DataForgeResourceMap
 
     private static int? GetKnownTierForResourceNames(IEnumerable<string?> resourceNames)
     {
-        EnsureLoaded();
         int? tier = null;
         foreach (string? resourceName in resourceNames)
         {
@@ -378,7 +383,6 @@ internal static class DataForgeResourceMap
             return RecipeOutputLookup;
         }
 
-        EnsureLoaded();
         Dictionary<string, RecipeLookupEntry> lookup = new(StringComparer.OrdinalIgnoreCase);
         foreach (Recipe recipe in ObjectDB.instance?.m_recipes ?? Enumerable.Empty<Recipe>())
         {

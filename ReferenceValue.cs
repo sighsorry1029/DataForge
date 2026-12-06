@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -8,6 +9,8 @@ namespace DataForge;
 
 internal static class ReferenceValue
 {
+    private static readonly ConcurrentDictionary<Type, PropertyInfo[]> WritableProperties = new();
+
     internal static T? ClonePruned<T>(T? source) where T : class
     {
         return CloneValue(source, typeof(T), "") as T;
@@ -60,15 +63,13 @@ internal static class ReferenceValue
             return source.Equals(defaultValue) ? null : source;
         }
 
-        object clone = Activator.CreateInstance(valueType)!;
-        bool hasContent = false;
-        foreach (PropertyInfo property in valueType.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+        object? clone = null;
+        PropertyInfo[] properties = WritableProperties.GetOrAdd(valueType, static type =>
+            type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                .Where(property => property.CanRead && property.CanWrite && property.GetIndexParameters().Length == 0)
+                .ToArray());
+        foreach (PropertyInfo property in properties)
         {
-            if (!property.CanRead || !property.CanWrite || property.GetIndexParameters().Length != 0)
-            {
-                continue;
-            }
-
             object? child = property.GetValue(source);
             object? prunedChild = CloneValue(child, property.PropertyType, property.Name);
             if (prunedChild == null)
@@ -76,11 +77,11 @@ internal static class ReferenceValue
                 continue;
             }
 
+            clone ??= Activator.CreateInstance(valueType)!;
             property.SetValue(clone, prunedChild);
-            hasContent = true;
         }
 
-        return hasContent ? clone : null;
+        return clone;
     }
 
     private static object? CloneList(object source)

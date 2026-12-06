@@ -2049,6 +2049,7 @@ internal static class RecipeOverrideManager
             {
                 EnsureConfigDirectoryAndDefaultOverride();
                 CaptureAllBaselinesIfNeeded();
+                DataForgeResourceMap.PrepareForSorting();
                 var fullEntries = RecipeSlots.Values
                     .Where(slot => slot.Current != null && slot.BaselineEnabled)
                     .Select(pair => new
@@ -2117,6 +2118,7 @@ internal static class RecipeOverrideManager
 
     private static string BuildReferenceArtifactContent()
     {
+        DataForgeResourceMap.PrepareForSorting();
         var referenceEntries = RecipeSlots.Values
             .Where(slot => slot.Current != null && slot.BaselineEnabled)
             .Select(slot => new

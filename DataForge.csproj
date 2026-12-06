@@ -138,6 +138,7 @@
         <Compile Include="DataForgeValue.cs"/>
         <Compile Include="DataForgeSync.cs"/>
         <Compile Include="DataForgeIconSync.cs"/>
+        <Compile Include="MediaCache.cs"/>
         <Compile Include="DataForgeOverrideFiles.cs"/>
         <Compile Include="DomainEntryChangeTracker.cs"/>
         <Compile Include="DataForgeFileWatcher.cs"/>

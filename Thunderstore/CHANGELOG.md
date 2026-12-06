@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.2
+
+- Item, piece and recipe reference generation now checks the resource map once per sort and reuses property lookups. Changes to the map are picked up on the next generation.
+- Profiles that use the same Valheim save folder can reuse verified icons downloaded from servers. Cleanup protects active and pending icons, removes unused entries after 90 days and limits the cache to 64 MiB and 2,048 images when possible.
+- Automatically rendered icons stay in each profile. Their cache keys now include the game version and a longer fingerprint. Old entries in the new format expire after 90 days of inactivity.
+
 ## 1.4.1
 
 - Eligible mod hammers now merge into the vanilla Hammer by default. Set **Auto Merge Mod Hammers** to **Off** to keep the tools separate. Existing settings keep their saved value.

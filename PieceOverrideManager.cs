@@ -5889,6 +5889,7 @@ internal static partial class PieceOverrideManager
                 CaptureAllBaselinesIfNeeded();
                 PieceTableMembershipSnapshot pieceTableMembership = BuildPieceTableMembershipSnapshot();
                 HashSet<string> currentPieces = GetCurrentPrefabPieceNameSet();
+                DataForgeResourceMap.PrepareForSorting();
                 var fullEntries = Baselines
                     .Where(pair => currentPieces.Contains(pair.Key) &&
                                    ShouldGeneratePieceEntry(pair.Key, pieceTableMembership))
@@ -5961,6 +5962,7 @@ internal static partial class PieceOverrideManager
     {
         PieceTableMembershipSnapshot pieceTableMembership = BuildPieceTableMembershipSnapshot();
         HashSet<string> currentPieces = GetCurrentPrefabPieceNameSet();
+        DataForgeResourceMap.PrepareForSorting();
         var referenceEntries = Baselines
             .Where(pair => currentPieces.Contains(pair.Key) &&
                            ShouldGeneratePieceEntry(pair.Key, pieceTableMembership))

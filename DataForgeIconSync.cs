@@ -61,8 +61,10 @@ internal static class DataForgeIconSync
     private static string? CurrentRemoteRevision;
     private static long ActivatedRemotePixels;
 
+    private static MediaCache? cache;
+    internal static string? ActiveCacheDirectory => cache?.Root;
     private static string CacheDirectory =>
-        Path.Combine(Paths.ConfigPath, DataForgePlugin.ModName, "cache", "server-icons");
+        (cache ??= new MediaCache(Path.Combine(Paths.ConfigPath, DataForgePlugin.ModName, "cache", "v1", "server-icons"))).Root;
 
     internal static void Initialize(ConfigSync configSync)
     {
@@ -1089,7 +1091,6 @@ internal static class DataForgeIconSync
             FileInfo fileInfo = new(path);
             if (fileInfo.Length != entry.ByteLength)
             {
-                TryDeleteCacheFile(path);
                 return false;
             }
 
@@ -1100,10 +1101,10 @@ internal static class DataForgeIconSync
                 height != entry.Height ||
                 !ItemVisualOverrides.CanDecodeSynchronizedIcon(bytes, width, height))
             {
-                TryDeleteCacheFile(path);
                 return false;
             }
 
+            MediaCache.Touch(path);
             return true;
         }
         catch (Exception ex)
@@ -1116,17 +1117,9 @@ internal static class DataForgeIconSync
     private static bool TryWriteCacheFile(string hash, byte[] bytes)
     {
         string destination = GetCachePath(hash);
-        string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(CacheDirectory);
-            File.WriteAllBytes(temporary, bytes);
-            if (File.Exists(destination))
-            {
-                File.Delete(destination);
-            }
-
-            File.Move(temporary, destination);
+            MediaCache.Publish(destination, bytes);
             return true;
         }
         catch (Exception ex)
@@ -1134,77 +1127,17 @@ internal static class DataForgeIconSync
             DataForgePlugin.Log.LogWarning($"Could not store synchronized icon cache '{destination}': {ex.Message}");
             return false;
         }
-        finally
-        {
-            try
-            {
-                if (File.Exists(temporary))
-                {
-                    File.Delete(temporary);
-                }
-            }
-            catch
-            {
-                // Best-effort cleanup of a generated temporary cache file.
-            }
-        }
     }
 
     private static void PruneDiskCache()
     {
-        try
-        {
-            if (!Directory.Exists(CacheDirectory))
-            {
-                return;
-            }
+        HashSet<string> active = new(
+            ActiveRemoteEntriesByName.Values.Select(entry => entry.Hash),
+            StringComparer.OrdinalIgnoreCase);
+        if (PendingRemoteManifest != null)
+            active.UnionWith(PendingRemoteManifest.Entries.Select(entry => entry.Hash));
 
-            DateTime staleTemporaryCutoff = DateTime.UtcNow - TimeSpan.FromHours(1);
-            foreach (FileInfo temporary in new DirectoryInfo(CacheDirectory)
-                         .EnumerateFiles("*.tmp", SearchOption.TopDirectoryOnly))
-            {
-                if (temporary.LastWriteTimeUtc < staleTemporaryCutoff)
-                {
-                    TryDeleteCacheFile(temporary.FullName);
-                }
-            }
-
-            FileInfo[] cacheFiles = new DirectoryInfo(CacheDirectory)
-                .EnumerateFiles("*.png", SearchOption.TopDirectoryOnly)
-                .Where(file => DataForgeIconProtocol.IsValidSha256(Path.GetFileNameWithoutExtension(file.Name)))
-                .OrderByDescending(file => file.LastWriteTimeUtc)
-                .ToArray();
-            long totalBytes = cacheFiles.Sum(file => file.Length);
-            if (totalBytes <= MaxDiskCacheBytes)
-            {
-                return;
-            }
-
-            HashSet<string> protectedHashes = new(
-                ActiveRemoteEntriesByName.Values.Select(entry => entry.Hash),
-                StringComparer.OrdinalIgnoreCase);
-            if (PendingRemoteManifest != null)
-            {
-                protectedHashes.UnionWith(PendingRemoteManifest.Entries.Select(entry => entry.Hash));
-            }
-
-            foreach (FileInfo file in cacheFiles.Reverse())
-            {
-                string hash = Path.GetFileNameWithoutExtension(file.Name);
-                if (totalBytes <= MaxDiskCacheBytes || protectedHashes.Contains(hash))
-                {
-                    continue;
-                }
-
-                long length = file.Length;
-                TryDeleteCacheFile(file.FullName);
-                totalBytes -= length;
-            }
-        }
-        catch (Exception ex)
-        {
-            DataForgePlugin.Log.LogDebug($"Could not prune synchronized icon cache: {ex.Message}");
-        }
+        cache?.Prune(active, MaxDiskCacheBytes, 2048);
     }
 
     private static string GetCachePath(string hash)
@@ -1215,24 +1148,6 @@ internal static class DataForgeIconSync
         }
 
         return Path.Combine(CacheDirectory, hash.ToLowerInvariant() + ".png");
-    }
-
-    private static void TryDeleteCacheFile(string path)
-    {
-        try
-        {
-            string fullPath = Path.GetFullPath(path);
-            string root = Path.GetFullPath(CacheDirectory);
-            if (fullPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-                File.Exists(fullPath))
-            {
-                File.Delete(fullPath);
-            }
-        }
-        catch (Exception ex)
-        {
-            DataForgePlugin.Log.LogDebug($"Could not delete invalid synchronized icon cache '{path}': {ex.Message}");
-        }
     }
 
     private static void ResetActivatedRemoteIconBudget()
@@ -1253,6 +1168,8 @@ internal static class DataForgeIconSync
         RemoteManifestAuthorityObserved = false;
         CurrentRemoteRevision = null;
         ActiveRemoteEntriesByName.Clear();
+        cache?.Dispose();
+        cache = null;
     }
 
     private static void WriteHash(ZPackage package, string hash)

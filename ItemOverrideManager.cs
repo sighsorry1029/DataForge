@@ -3226,6 +3226,7 @@ internal static class ItemOverrideManager
                 EnsureConfigDirectoryAndDefaultOverride();
                 CaptureAllBaselinesIfNeeded();
                 HashSet<string> currentItems = GetCurrentItemPrefabNameSet();
+                DataForgeResourceMap.PrepareForSorting();
                 var fullEntries = Baselines
                     .Where(pair => pair.Value.ReferenceVisible && currentItems.Contains(pair.Key))
                     .Select(pair => new
@@ -3295,6 +3296,7 @@ internal static class ItemOverrideManager
     private static string BuildReferenceArtifactContent()
     {
         HashSet<string> currentItems = GetCurrentItemPrefabNameSet();
+        DataForgeResourceMap.PrepareForSorting();
         var referenceEntries = Baselines
             .Where(pair => pair.Value.ReferenceVisible && currentItems.Contains(pair.Key))
             .Select(pair => new

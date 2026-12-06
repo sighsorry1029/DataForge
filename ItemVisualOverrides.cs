@@ -41,8 +41,7 @@ internal static class ItemVisualOverrides
     private static string ConfigDirectory => Path.Combine(Paths.ConfigPath, DataForgePlugin.ModName);
     internal static string IconDirectory => Path.Combine(ConfigDirectory, "icon");
     private static string AutoIconCacheDirectory => Path.Combine(ConfigDirectory, "cache", "auto-icons");
-    private static string SynchronizedIconCacheDirectory =>
-        Path.Combine(ConfigDirectory, "cache", "server-icons");
+    private static bool autoCachePruned;
 
     internal static void EnsureIconDirectory()
     {
@@ -361,6 +360,7 @@ internal static class ItemVisualOverrides
         Vector3 iconRotation,
         bool restoreItemVisualScale)
     {
+        PruneAutoIconCache();
         string renderFingerprint = BuildAutoIconRenderFingerprint(sourcePrefab);
         string cacheName = $"{cacheScope}-{prefabName}";
         string cachePath = GetAutoIconCachePath(cacheName, cacheScope, prefabName, material, iconRotation, renderFingerprint);
@@ -369,6 +369,7 @@ internal static class ItemVisualOverrides
             Sprite? cachedIcon = LoadSpriteFromPath(cachePath, $"{prefabName} auto icon");
             if (cachedIcon != null)
             {
+                MediaCache.Touch(cachePath);
                 return cachedIcon;
             }
 
@@ -382,7 +383,6 @@ internal static class ItemVisualOverrides
         }
 
         TryWriteAutoIconCache(cachePath, icon);
-        PruneAutoIconCacheSiblings(cacheName, cachePath);
         return icon;
     }
 
@@ -805,8 +805,7 @@ internal static class ItemVisualOverrides
                 return;
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
-            File.WriteAllBytes(cachePath, png);
+            MediaCache.Publish(cachePath, png);
         }
         catch (Exception ex)
         {
@@ -863,8 +862,9 @@ internal static class ItemVisualOverrides
 
     private static bool IsSynchronizedIconCachePath(string path)
     {
+        if (DataForgeIconSync.ActiveCacheDirectory is not string root) return false;
         string fullPath = Path.GetFullPath(path);
-        string cacheRoot = Path.GetFullPath(SynchronizedIconCacheDirectory);
+        string cacheRoot = Path.GetFullPath(root);
         return fullPath.StartsWith(
             cacheRoot + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase);
@@ -913,6 +913,7 @@ internal static class ItemVisualOverrides
         string fingerprint = string.Join("|", new[]
         {
             DataForgePlugin.ModVersion,
+            Application.version,
             AutoIconRenderRevision,
             cacheScope,
             prefabName,
@@ -921,7 +922,7 @@ internal static class ItemVisualOverrides
             AutoIconSize.ToString(CultureInfo.InvariantCulture),
             renderFingerprint
         });
-        string hash = fingerprint.GetStableHashCode().ToString("x8", CultureInfo.InvariantCulture);
+        string hash = DataForgeIconProtocol.ComputeSha256(System.Text.Encoding.UTF8.GetBytes(fingerprint)).Substring(0, 32);
         return Path.Combine(AutoIconCacheDirectory, $"{SanitizeFileName(cacheName)}-{hash}.png");
     }
 
@@ -995,31 +996,39 @@ internal static class ItemVisualOverrides
         });
     }
 
-    private static void PruneAutoIconCacheSiblings(string prefabName, string keepPath)
+    private static void PruneAutoIconCache()
     {
+        if (autoCachePruned) return;
+        autoCachePruned = true;
         try
         {
-            if (!Directory.Exists(AutoIconCacheDirectory))
+            if (!Directory.Exists(AutoIconCacheDirectory)) return;
+            DateTime now = DateTime.UtcNow;
+            foreach (FileInfo file in new DirectoryInfo(AutoIconCacheDirectory).EnumerateFiles())
             {
-                return;
-            }
-
-            string keepFullPath = Path.GetFullPath(keepPath);
-            string prefix = SanitizeFileName(prefabName) + "-";
-            foreach (string cacheFile in Directory.EnumerateFiles(AutoIconCacheDirectory, prefix + "*.png"))
-            {
-                string cacheFullPath = Path.GetFullPath(cacheFile);
-                if (cacheFullPath.Equals(keepFullPath, StringComparison.OrdinalIgnoreCase))
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                string name = file.Name;
+                bool temp = false;
+                if (!name.EndsWith(".png", StringComparison.Ordinal))
                 {
-                    continue;
+                    if (!name.EndsWith(".tmp", StringComparison.Ordinal)) continue;
+                    string stem = Path.GetFileNameWithoutExtension(name);
+                    if (stem.Length <= 37 || stem.Substring(stem.Length - 37, 5) != ".png." ||
+                        !Guid.TryParseExact(stem.Substring(stem.Length - 32), "N", out _)) continue;
+                    name = stem.Substring(0, stem.Length - 33);
+                    temp = true;
                 }
 
-                TryDeleteFile(cacheFullPath);
+                string key = Path.GetFileNameWithoutExtension(name);
+                int dash = key.LastIndexOf('-');
+                if (dash < 1 || key.Length - dash != 33 || !key.Skip(dash + 1).All(Uri.IsHexDigit)) continue;
+                if (!IconCache.ContainsKey(file.FullName) && file.LastWriteTimeUtc < now.AddDays(temp ? -1 : -90))
+                    file.Delete();
             }
         }
         catch (Exception ex)
         {
-            DataForgePlugin.Log.LogDebug($"Could not prune auto icon cache for '{prefabName}': {ex.Message}");
+            DataForgePlugin.Log.LogDebug($"Could not prune auto icon cache: {ex.Message}");
         }
     }
 
