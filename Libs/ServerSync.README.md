@@ -1,6 +1,13 @@
-# Bundled ServerSync: Valheim 1.0.7 adaptation
+# Bundled ServerSync for Valheim 1.0.32
 
-This is the existing DataForge bundled fork, not an upstream ServerSync upgrade.
+DataForge compiles against and merges the pinned net48 build `valheim-1.0.32-r2` of ServerSync.
+It is based on upstream commit `c57c2aa54e07cdcc7630d6068699ea781622323e` and includes the login queue cleanup.
+The SHA-256 of `Libs/ServerSync.dll` is `b4228ff5275b02fb5ef3e939fb798b10e4178f84c565cee6dc0373731a653f72`.
+Use this file directly. The historical patch below applies only to the old binary.
+
+## Historical Valheim 1.0.7 adaptation
+
+DataForge previously used a bundled fork.
 The source binary is preserved in commit `933dc9f030915be4ddb749861c6ec7b81fa4628b`, path `Libs/ServerSync.dll`.
 
 | Binary | SHA-256 |

@@ -152,6 +152,8 @@
         <Compile Include="RecipeOverrideManager.cs"/>
         <Compile Include="ArcheryTargetGuard.cs"/>
         <Compile Include="PieceComfortHudBadges.cs"/>
+        <Compile Include="ComfortScore.cs"/>
+        <Compile Include="BuildPanelComfort.cs"/>
         <Compile Include="FireplaceFuelCapacity.cs"/>
         <Compile Include="StationExtensionSpacingBypass.cs"/>
         <Compile Include="PieceTableCategoryGuard.cs"/>

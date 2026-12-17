@@ -16,6 +16,8 @@ internal sealed class HammerLayoutView : IPieceList
     private readonly Dictionary<int, Row> byId = new();
     private readonly Dictionary<string, int> viewIds = new(StringComparer.Ordinal);
     private bool active;
+    internal const int ComfortTagId = -9;
+    private bool showComfort;
     private PieceManagerUsageTags? external;
     private int nextId = -11; // -1 is Show All; -10 opens the vanilla favorites popup.
     private sealed class Row
@@ -32,9 +34,20 @@ internal sealed class HammerLayoutView : IPieceList
     public bool ShowTags => native.ShowTags;
     public bool CanCustomizeTags => native.CanCustomizeTags;
     public int TagSeparatorIndex => native.TagSeparatorIndex;
-    public int TagCount => active ? rows.Count : native.TagCount;
-    public int GetTagIdByIndex(int index) => active ? rows[index].Id : native.GetTagIdByIndex(index);
-    public string GetTagDisplayName(int index) => active ? rows[index].Label : native.GetTagDisplayName(index);
+    public int TagCount => (active ? rows.Count : native.TagCount) + (showComfort ? 1 : 0);
+    public int GetTagIdByIndex(int index)
+    {
+        if (showComfort && index == 0) return ComfortTagId;
+        if (showComfort) --index;
+        return active ? rows[index].Id : native.GetTagIdByIndex(index);
+    }
+
+    public string GetTagDisplayName(int index)
+    {
+        if (showComfort && index == 0) return "$se_rested_comfort";
+        if (showComfort) --index;
+        return active ? rows[index].Label : native.GetTagDisplayName(index);
+    }
 
     private static readonly Dictionary<string, string> IdByToken =
         PieceOverrideManager.NativeLayoutTokens.ToDictionary(kv => kv.Value, kv => kv.Key, StringComparer.Ordinal);
@@ -46,6 +59,16 @@ internal sealed class HammerLayoutView : IPieceList
         byId.Clear();
         active = false;
         external = null;
+        // A local view of Show All. It owns no usage bit or editable layout row.
+        List<Piece>? all = null;
+        List<Piece> ShowAll()
+        {
+            if (all != null) return all;
+            all = new List<Piece>();
+            native.GetAvailablePiecesWithTag(-1, table, all);
+            return all;
+        }
+        showComfort = DataForgePlugin.ShowPieceComfortInHammer && ShowAll().Exists(IsComfortPiece);
         if (!DataForgePlugin.PieceOverridesEnabled) return;
         var tool = Rules(table);
         external = PieceOverrideManager.GetUsageTags();
@@ -64,9 +87,7 @@ internal sealed class HammerLayoutView : IPieceList
         bool hasCollision = remaining.Any(r => r.CollisionMask != 0);
         if (tool != null)
         {
-            var available = new List<Piece>();
-            native.GetAvailablePiecesWithTag(-1, table, available);
-            var names = new HashSet<string>(available.Where(Ordinary).Select(PieceOverrideManager.LayoutPieceName), StringComparer.Ordinal);
+            var names = new HashSet<string>(ShowAll().Where(Ordinary).Select(PieceOverrideManager.LayoutPieceName), StringComparer.Ordinal);
             foreach (var tab in tool.Tabs)
             {
                 if (!tab.Pieces.Any(names.Contains)) continue;
@@ -85,14 +106,6 @@ internal sealed class HammerLayoutView : IPieceList
         }
         if (!hasCollision) return;
 
-        List<Piece>? all = null;
-        List<Piece> ShowAll()
-        {
-            if (all != null) return all;
-            all = new List<Piece>();
-            native.GetAvailablePiecesWithTag(-1, table, all);
-            return all;
-        }
         if (hasCollision && external != null)
         {
             foreach (var collision in external.Collisions)
@@ -133,6 +146,8 @@ internal sealed class HammerLayoutView : IPieceList
     }
 
     private static bool Ordinary(Piece p) => p && !p.m_repairPiece && !p.m_removePiece;
+    private static bool IsComfortPiece(Piece p) => Ordinary(p) && p.m_comfort > 0 &&
+        !VeiledRecipesSoftCompat.ShouldMaskPiece(Player.m_localPlayer, p);
 
     private static HammerLayout.Tool? Rules(PieceTable table) =>
         PieceOverrideManager.CurrentLayout.Tools.Count > 0 &&
@@ -154,6 +169,17 @@ internal sealed class HammerLayoutView : IPieceList
 
     public void GetAvailablePiecesWithTag(int tagId, PieceTable table, IList<Piece> resultOut)
     {
+        if (tagId == ComfortTagId)
+        {
+            if (!showComfort) return;
+            var pieces = new List<Piece>();
+            native.GetAvailablePiecesWithTag(-1, table, pieces);
+            foreach (var p in pieces)
+                if (p && !Ordinary(p)) resultOut.Add(p);
+            foreach (var p in pieces.Where(IsComfortPiece).OrderBy(p => p.m_comfortGroup).ThenByDescending(p => p.m_comfort))
+                resultOut.Add(p);
+            return;
+        }
         if (!active || tagId == -1)
         {
             native.GetAvailablePiecesWithTag(tagId, table, resultOut);
@@ -209,8 +235,9 @@ internal sealed class HammerLayoutView : IPieceList
         {
             var list = ___m_pieceLists[___m_currentPieceList];
             if (list is not HammerLayoutView && list.GetType() != typeof(ByUsagePieceList)) return;
-            bool enabled = DataForgePlugin.PieceOverridesEnabled && ___m_currentBuildTool &&
-                (Rules(___m_currentBuildTool) != null || PieceOverrideManager.GetUsageTags()?.Collisions.Count > 0);
+            bool enabled = ___m_currentBuildTool && (DataForgePlugin.ShowPieceComfortInHammer ||
+                (DataForgePlugin.PieceOverridesEnabled &&
+                    (Rules(___m_currentBuildTool) != null || PieceOverrideManager.GetUsageTags()?.Collisions.Count > 0)));
             if (enabled && list is ByUsagePieceList original)
                 ___m_pieceLists[___m_currentPieceList] = new HammerLayoutView(original);
             else if (!enabled && list is HammerLayoutView view)

@@ -12,6 +12,7 @@ namespace DataForge;
 internal static class PieceComfortHudBadges
 {
     private const string BadgeObjectName = "DataForgeComfortBadge";
+    private const string GainObjectName = "DataForgeComfortGain";
     private const string GroupHighlightObjectName = "DataForgeComfortGroupHighlight";
     private const string StationExtensionHighlightObjectName = "DataForgeStationExtensionHighlight";
     private static readonly Color BadgeColor = new(1f, 0.42f, 0f, 1f);
@@ -48,6 +49,7 @@ internal static class PieceComfortHudBadges
         if (buildUi == null || !buildUi.isActiveAndEnabled || Hud.instance == null || Player.m_localPlayer == null) return;
         var nativeButtons = BuildButtons(buildUi);
         Piece? hovered = GetHoveredPiece(buildUi);
+        BuildPanel.ComfortView?.HighlightContributor(hovered);
         // SearsCatalog binds its own visible pool under the scroll content, outside the native button list.
         var scroll = SearsCatalogCompatibility.Installed ? PieceScroll(buildUi) : null;
         Transform? content = scroll ? scroll.content : null;
@@ -88,7 +90,7 @@ internal static class PieceComfortHudBadges
         bool visible = piece != null && !VeiledRecipesSoftCompat.ShouldMaskPiece(player, piece);
         if (visible && piece != null && DataForgePlugin.ShowPieceComfortInHammer && piece.m_comfort > 0)
         {
-            TMP_Text badge = GetOrCreateBadge(hud, root);
+            TMP_Text badge = GetOrCreateBadge(hud, root, BadgeObjectName, fitCell: true);
             if (badge != null)
             {
                 string text = piece.m_comfort.ToString(CultureInfo.InvariantCulture);
@@ -98,6 +100,19 @@ internal static class PieceComfortHudBadges
             }
         }
         else HideBadge(root);
+
+        int gain = visible && piece != null && piece.m_comfort > 0 ? BuildPanel.ComfortView?.EstimatedGain(piece) ?? 0 : 0;
+        if (gain > 0)
+        {
+            var delta = GetOrCreateBadge(hud, root, GainObjectName, fitCell: true);
+            if (delta != null)
+            {
+                delta.SetText("+{0}", gain);
+                if (!delta.gameObject.activeSelf) delta.gameObject.SetActive(true);
+                delta.transform.SetAsLastSibling();
+            }
+        }
+        else HideBadge(root, GainObjectName);
 
         bool hoverVisible = hovered != null && !VeiledRecipesSoftCompat.ShouldMaskPiece(player, hovered);
         bool sameGroup = visible && hoverVisible && piece != null && hovered != null && DataForgePlugin.ShowPieceComfortInHammer &&
@@ -351,14 +366,14 @@ internal static class PieceComfortHudBadges
                string.Equals(left.m_name, right.m_name, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static TMP_Text GetOrCreateBadge(Hud hud, GameObject iconObject)
+    private static TMP_Text GetOrCreateBadge(Hud hud, GameObject iconObject, string name = BadgeObjectName, bool fitCell = false)
     {
         if (iconObject == null)
         {
             return null!;
         }
 
-        Transform existing = iconObject.transform.Find(BadgeObjectName);
+        Transform existing = iconObject.transform.Find(name);
         if (existing != null && existing.TryGetComponent(out TMP_Text existingText))
         {
             if (existingText.font == null)
@@ -382,7 +397,7 @@ internal static class PieceComfortHudBadges
             return null!;
         }
 
-        GameObject badgeObject = new(BadgeObjectName);
+        GameObject badgeObject = new(name);
         badgeObject.SetActive(false);
         badgeObject.transform.SetParent(iconObject.transform, worldPositionStays: false);
         RectTransform rect = badgeObject.AddComponent<RectTransform>();
@@ -394,6 +409,25 @@ internal static class PieceComfortHudBadges
 
         TextMeshProUGUI text = badgeObject.AddComponent<TextMeshProUGUI>();
         ConfigureBadgeText(text, template);
+        if (fitCell)
+        {
+            // The grid can shrink to 20 columns. Give each number its own half of the
+            // cell so TMP follows the actual button size, including pooled buttons.
+            bool gain = name == GainObjectName;
+            rect.anchorMin = new Vector2(0f, gain ? 0f : .5f);
+            rect.anchorMax = new Vector2(1f, gain ? .5f : 1f);
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = new Vector2(-3f, 0f);
+            text.enableAutoSizing = true;
+            text.fontSizeMin = 5;
+            text.fontSizeMax = 20;
+            text.overflowMode = TextOverflowModes.Truncate;
+        }
+        if (name == GainObjectName)
+        {
+            text.alignment = TextAlignmentOptions.BottomRight;
+            text.color = new Color(.52f, 1f, .38f);
+        }
         return text;
     }
 
@@ -442,14 +476,14 @@ internal static class PieceComfortHudBadges
         AnyStationExtensionHighlightVisible = false;
     }
 
-    private static void HideBadge(GameObject iconObject)
+    private static void HideBadge(GameObject iconObject, string name = BadgeObjectName)
     {
         if (iconObject == null)
         {
             return;
         }
 
-        Transform existing = iconObject.transform.Find(BadgeObjectName);
+        Transform existing = iconObject.transform.Find(name);
         if (existing != null && existing.gameObject.activeSelf)
         {
             existing.gameObject.SetActive(false);

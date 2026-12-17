@@ -19,7 +19,7 @@ namespace DataForge;
 public class DataForgePlugin : BaseUnityPlugin
 {
     internal const string ModName = "DataForge";
-    internal const string ModVersion = "1.4.2";
+    internal const string ModVersion = "1.4.3";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -211,10 +211,14 @@ public class DataForgePlugin : BaseUnityPlugin
             "2 - Misc",
             "Show Comfort In Hammer",
             Toggle.On,
-            "If on, hammer build icons show an orange comfort value badge for pieces with comfort 1 or higher.",
+            "Show orange comfort values and a Comfort category with nearby contributions and estimated gains.",
             synchronizedSetting: false,
             order: 300);
-        _showPieceComfortInHammer.SettingChanged += (_, _) => PieceComfortHudBadges.RefreshVisibleHud();
+        _showPieceComfortInHammer.SettingChanged += (_, _) =>
+        {
+            HammerLayoutView.RefreshOpenMenu();
+            PieceComfortHudBadges.RefreshVisibleHud();
+        };
 
         _highlightStationExtensionsInHammer = ConfigEntry(
             "2 - Misc",

@@ -12,7 +12,7 @@ namespace DataForge;
 
 // One controller per modern build window. Capture other mods' geometry on open and release it on close.
 [HarmonyPatch(typeof(BuildUi), nameof(BuildUi.OpenBuildMenu))]
-internal sealed class BuildPanel : MonoBehaviour
+internal sealed partial class BuildPanel : MonoBehaviour
 {
     internal const int MinColumns = 5;
     internal const int MaxColumns = 20;
@@ -63,7 +63,7 @@ internal sealed class BuildPanel : MonoBehaviour
 
     [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyAfter(SearsCatalogCompatibility.PluginGuid, "Azumatt.AAABuildMenu")]
     private static void Postfix(BuildUi __instance, ScrollRect ___m_pieceScrollRect, ScrollRect ___m_tagListScrollRect,
-        RectTransform ___m_tagListContainer)
+        RectTransform ___m_tagListContainer, RectTransform ___m_pieceView)
     {
         if (!__instance.isActiveAndEnabled || !Player.m_localPlayer) return;
         var panel = __instance.transform.Find("bar/SelectionWindow") as RectTransform;
@@ -71,7 +71,11 @@ internal sealed class BuildPanel : MonoBehaviour
             !___m_pieceScrollRect.content.TryGetComponent(out GridLayoutGroup layout)) return;
 
         if (!panel!.TryGetComponent(out BuildPanel owner)) owner = panel.gameObject.AddComponent<BuildPanel>();
-        try { owner.Open(__instance, panel, ___m_pieceScrollRect, layout, ___m_tagListScrollRect, ___m_tagListContainer); }
+        try
+        {
+            owner.pieceView = ___m_pieceView;
+            owner.Open(__instance, panel, ___m_pieceScrollRect, layout, ___m_tagListScrollRect, ___m_tagListContainer);
+        }
         catch (Exception ex)
         {
             owner.Release();
@@ -233,6 +237,7 @@ internal sealed class BuildPanel : MonoBehaviour
     private void Update()
     {
         if (!opened) return;
+        UpdateComfort();
         if (rootCanvas.scaleFactor != measuredCanvasScale) Reflow(true, true);
         if (PanelButtons.Value == PanelButtonMode.Auto)
             UpdateButtonVisibility(immediate: false);
@@ -393,6 +398,7 @@ internal sealed class BuildPanel : MonoBehaviour
     {
         if (viewportChanged)
         {
+            if (comfortVisible) FitComfortPanel();
             Canvas.ForceUpdateCanvases();
             measuredCanvasScale = rootCanvas.scaleFactor;
             if (FitFooterToViewport()) Canvas.ForceUpdateCanvases();
@@ -416,6 +422,8 @@ internal sealed class BuildPanel : MonoBehaviour
     {
         var mode = PieceScroll.Value;
         var module = EventSystem.current ? EventSystem.current.currentInputModule : null;
+        float perTick = module ? module!.ConvertPointerEventScrollDeltaToTicks(Vector2.up).y : 1f;
+        if (comfortVisible) comfortScroll.scrollSensitivity = RowHeight * perTick;
         if (mode == PieceScrollMode.Vanilla || !module)
         {
             pieceScroll.scrollSensitivity = originalScrollSensitivity;
@@ -426,7 +434,7 @@ internal sealed class BuildPanel : MonoBehaviour
             ? (pieceScroll.viewport ? pieceScroll.viewport : (RectTransform)pieceScroll.transform).rect.height
             : pool?.RowHeight ?? (grid.cellSize.y + grid.spacing.y);
         // ScrollRect multiplies the raw event delta. Input modules may send several units per wheel notch.
-        pieceScroll.scrollSensitivity = distance * module!.ConvertPointerEventScrollDeltaToTicks(Vector2.up).y;
+        pieceScroll.scrollSensitivity = distance * perTick;
     }
 
     private void OnDisable() => Release();
@@ -435,6 +443,7 @@ internal sealed class BuildPanel : MonoBehaviour
     {
         if (!opened) return;
         opened = false;
+        HideComfort();
         CancelInvoke(nameof(RefreshResolution));
         CancelInvoke(nameof(RefreshViewport));
         PanelPosition.ConfigFile.SettingChanged -= SettingsChanged;
@@ -480,6 +489,7 @@ internal sealed class BuildPanel : MonoBehaviour
     {
         if (!current) return;
         current!.Release();
+        if (current.comfortRoot) Destroy(current.comfortRoot.gameObject);
         if (current.leftButtons) Destroy(current.leftButtons.gameObject);
         if (current.rightButtons) Destroy(current.rightButtons.gameObject);
         if (current.viewportObserver) Destroy(current.viewportObserver);

@@ -12,6 +12,7 @@ internal static class Program
     private static void Main()
     {
         Run(nameof(AssetOwnerChecks), () => AssetOwnerChecks.Run(Assert));
+        Run(nameof(ComfortContributionsAndPlacement), ComfortContributionsAndPlacement);
         Run(nameof(ChangeTrackerScopesChangedKeys), ChangeTrackerScopesChangedKeys);
         Run(nameof(ChangeTrackerHandlesLayeredEntries), ChangeTrackerHandlesLayeredEntries);
         Run(nameof(ChangeTrackerHandlesEmptyAndReaddedEntries), ChangeTrackerHandlesEmptyAndReaddedEntries);
@@ -32,6 +33,25 @@ internal static class Program
         Run(nameof(IconManifestCountsSharedContentOnce), IconManifestCountsSharedContentOnce);
         Run(nameof(IconManifestEnforcesLimitsAndIdentity), IconManifestEnforcesLimitsAndIdentity);
         Console.WriteLine($"DataForge logic checks passed: {Passed}");
+    }
+
+    private static void ComfortContributionsAndPlacement()
+    {
+        var nearby = new List<ComfortScore>
+        {
+            new(4, 1, "stool"), new(4, 3, "throne"), new(4, 3, "chair"),
+            new(1, 0, "cold hearth"), new(0, 1, "rug"), new(0, 1, "rug"), new(0, 1, "lamp")
+        };
+        var rows = new List<ComfortScore>();
+        Assert(ComfortScore.Sum(nearby, rows) == 5, "Count one chair, both distinct ungrouped pieces and no cold fire.");
+        Assert(rows.Select(r => r.Name).SequenceEqual(new[] { "rug", "lamp", "throne" }), "Break ties by descending name.");
+        Assert(new ComfortScore(4, 5, "royal chair").Gain(nearby) == 2, "Only the upgrade counts.");
+        Assert(new ComfortScore(4, 2, "bench").Gain(nearby) == 0, "Weaker seats cannot stack.");
+        Assert(new ComfortScore(0, 1, "rug").Gain(nearby) == 0, "Duplicate ungrouped pieces do not stack.");
+        Assert(new ComfortScore(1, 2, "lit fire").Gain(nearby) == 2, "An inactive fire gives no points.");
+        nearby.Clear();
+        Assert(ComfortScore.Sum(nearby, rows) == 0 && rows.Count == 0, "Leaving a building clears the previous contributors.");
+        Assert(new ComfortScore(1, 2, "fire").Gain(nearby) == 2, "First placement gets full value.");
     }
 
     private static void ChangeTrackerScopesChangedKeys()

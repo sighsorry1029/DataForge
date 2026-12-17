@@ -64,7 +64,11 @@ Drag empty space to move the build window. At the bottom left, click the curved 
 
 In **3 - Build Panel**, **Panel Buttons** controls all four buttons. **On** always shows them (default). **Auto** reveals the pair nearest the pointer. **Off** hides both pairs and keeps your saved layout and lock state. Switch back to **On** or **Auto** to use the buttons again.
 
-Scroll over the piece list to move one row by default. Comfort badges and station-extension highlights are also client settings.
+Scroll over the piece list to move one row by default. Station-extension highlights are also a client setting.
+
+Choose **Categories → Comfort** under **Show All** to see the comfort pieces available on your current tool. They stay in their usual categories. The panel on the right shows your comfort at your current position, including the base point, shelter bonus and pieces that count within 10 m. Hover over a piece to highlight the current contributor in its group.
+
+Orange numbers show each piece's value. Green **+N** estimates the extra comfort you would gain if the piece were active and in range. A 5-point chair replacing a 3-point chair adds **+2**. Outdoors, find shelter first. Turn off **Show Comfort In Hammer** to hide both the category and badges. This view does not change your layout files.
 
 ## Gameplay settings
 

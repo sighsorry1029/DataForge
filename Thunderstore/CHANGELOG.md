@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.3
+
+- Open **Categories → Comfort** below **Show All** to see the comfort pieces available on your current build tool, grouped by type and sorted by value. Pieces stay in their usual categories, and your hammer layout files stay unchanged.
+- The right panel shows your current comfort, the shelter bonus and which nearby pieces count. Hover over a piece to highlight the one contributing to its group.
+- Orange numbers show each piece's value. Green **+N** shows the estimated gain if the piece is active and in range. For example, a 5-point chair adds **+2** when a 3-point chair already counts. The client setting **Show Comfort In Hammer** controls both the category and the badges.
+- Updated the bundled ServerSync library for Valheim 1.0.32 to prevent temporary work queues from accumulating as players connect.
+
 ## 1.4.2
 
 - Item, piece and recipe reference generation now checks the resource map once per sort and reuses property lookups. Changes to the map are picked up on the next generation.

@@ -36,6 +36,9 @@ internal static class LocalizationOverrideManager
     private const int MaxTextLength = 4096;
     private static readonly (string Token, string Text)[] BuiltInEnglishTranslations =
     {
+        ("$df_comfort_shelter", "Base 1   Shelter +1"),
+        ("$df_comfort_outside", "Base 1   No shelter"),
+        ("$df_comfort_pieces", "Pieces"),
         ("$df_se_tooltip_attack_damage", "{0} attack damage: <color=orange>x{1}%</color>"),
         ("$df_se_tooltip_raise_skill", "{0} skill XP: <color=orange>{1}</color>"),
         ("$df_se_tooltip_max_health", "Max health: <color=orange>{0}</color>"),
@@ -45,6 +48,9 @@ internal static class LocalizationOverrideManager
     };
     private static readonly (string Token, string Text)[] BuiltInKoreanTranslations =
     {
+        ("$df_comfort_shelter", "기본 1   피난처 +1"),
+        ("$df_comfort_outside", "기본 1   피난처 없음"),
+        ("$df_comfort_pieces", "건축물"),
         ("$df_se_tooltip_attack_damage", "{0} 공격 피해: <color=orange>x{1}%</color>"),
         ("$df_se_tooltip_raise_skill", "{0} 기술 경험치: <color=orange>{1}</color>"),
         ("$df_se_tooltip_max_health", "최대 체력: <color=orange>{0}</color>"),
