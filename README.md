@@ -56,7 +56,8 @@ If an item has several recipes, copy the exact recipe key from the reference, in
 
 The host's **Auto Merge Mod Hammers** setting is **On** by default. Edit `hammerLayout.on.yml` to arrange eligible mod hammers' pieces on the vanilla Hammer. Set it to **Off** to keep the tools separate and edit `hammerLayout.off.yml`.
 
-- Move a tab block to reorder it. Move a prefab name between `pieces` lists to change its tab, or copy it to show it in both. Save to update connected players. **Show All** still follows each player's unlocks.
+- Move a tab block to reorder it. Move a prefab name between `pieces` lists to change its tab, or copy it to show it in both. Save to update connected players.
+- **Show All** follows the tab order and the piece order within each tab. Each player sees only their available pieces. A piece listed in several tabs appears once, at its first position. Unlisted pieces come last in their original order. The **Comfort** filter does not affect this order.
 - To move a whole tool into the Hammer, add `import: [GB_Parchment_Tool]` under `Hammer`. Use `pieceTable` in `pieces.yml` for a single piece.
 - Keep `hammerLayout.reference.yml` as the original catalog. To restore one mode's defaults, replace its editable file with `{}`.
 
@@ -66,9 +67,16 @@ In **3 - Build Panel**, **Panel Buttons** controls all four buttons. **On** alwa
 
 Scroll over the piece list to move one row by default. Station-extension highlights are also a client setting.
 
-Choose **Categories → Comfort** under **Show All** to see the comfort pieces available on your current tool. They stay in their usual categories. The panel on the right shows your comfort at your current position, including the base point, shelter bonus and pieces that count within 10 m. Hover over a piece to highlight the current contributor in its group.
+Choose **Categories → Comfort** to see the comfort pieces available on your current tool. They stay in their usual categories. The side panel matches the build menu and shows your base comfort, shelter bonus and the pieces that count within 10 m. Hover over a piece to highlight the current contributor in its group.
 
-Orange numbers show each piece's value. Green **+N** estimates the extra comfort you would gain if the piece were active and in range. A 5-point chair replacing a 3-point chair adds **+2**. Outdoors, find shelter first. Turn off **Show Comfort In Hammer** to hide both the category and badges. This view does not change your layout files.
+The panel follows the build menu and matches its height without shrinking the build icons. If the list overflows, scroll over the panel to move one row per wheel notch or drag the thin scrollbar.
+
+Orange numbers show each piece's value. Green **+N** estimates the extra comfort you would gain if the piece were active and in range. A 5-point chair replacing a 3-point chair adds **+2**. Outdoors, find shelter first.
+
+Two client settings in **2 - Misc** work independently and leave your layout files unchanged.
+
+- **Comfort Tab** places the category below **Show All** (**Top**, default) or at the end of the list (**Bottom**). **Off** hides the category and its panel.
+- **Show Comfort In Hammer** controls the numbers and group highlights on build icons. You can keep the Comfort tab open with these turned off.
 
 ## Gameplay settings
 

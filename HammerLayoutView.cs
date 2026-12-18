@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
+using ComfortTabPosition = DataForge.DataForgePlugin.ComfortTabPosition;
 
 namespace DataForge;
 
@@ -17,7 +18,7 @@ internal sealed class HammerLayoutView : IPieceList
     private readonly Dictionary<string, int> viewIds = new(StringComparer.Ordinal);
     private bool active;
     internal const int ComfortTagId = -9;
-    private bool showComfort;
+    private ComfortTabPosition comfortTab = ComfortTabPosition.Off;
     private PieceManagerUsageTags? external;
     private int nextId = -11; // -1 is Show All; -10 opens the vanilla favorites popup.
     private sealed class Row
@@ -34,18 +35,28 @@ internal sealed class HammerLayoutView : IPieceList
     public bool ShowTags => native.ShowTags;
     public bool CanCustomizeTags => native.CanCustomizeTags;
     public int TagSeparatorIndex => native.TagSeparatorIndex;
-    public int TagCount => (active ? rows.Count : native.TagCount) + (showComfort ? 1 : 0);
+    private int RowCount => active ? rows.Count : native.TagCount;
+    public int TagCount => RowCount + (comfortTab == ComfortTabPosition.Off ? 0 : 1);
+
+    // The virtual row has no index in the native or configured layout.
+    private int RowIndex(int index) => comfortTab switch
+    {
+        ComfortTabPosition.Top => index - 1,
+        ComfortTabPosition.Bottom when index == RowCount => -1,
+        _ => index
+    };
+
     public int GetTagIdByIndex(int index)
     {
-        if (showComfort && index == 0) return ComfortTagId;
-        if (showComfort) --index;
+        index = RowIndex(index);
+        if (index == -1) return ComfortTagId;
         return active ? rows[index].Id : native.GetTagIdByIndex(index);
     }
 
     public string GetTagDisplayName(int index)
     {
-        if (showComfort && index == 0) return "$se_rested_comfort";
-        if (showComfort) --index;
+        index = RowIndex(index);
+        if (index == -1) return "$se_rested_comfort";
         return active ? rows[index].Label : native.GetTagDisplayName(index);
     }
 
@@ -68,7 +79,9 @@ internal sealed class HammerLayoutView : IPieceList
             native.GetAvailablePiecesWithTag(-1, table, all);
             return all;
         }
-        showComfort = DataForgePlugin.ShowPieceComfortInHammer && ShowAll().Exists(IsComfortPiece);
+        comfortTab = DataForgePlugin.ComfortTab;
+        if (comfortTab != ComfortTabPosition.Off && !ShowAll().Exists(IsComfortPiece))
+            comfortTab = ComfortTabPosition.Off;
         if (!DataForgePlugin.PieceOverridesEnabled) return;
         var tool = Rules(table);
         external = PieceOverrideManager.GetUsageTags();
@@ -171,7 +184,7 @@ internal sealed class HammerLayoutView : IPieceList
     {
         if (tagId == ComfortTagId)
         {
-            if (!showComfort) return;
+            if (comfortTab == ComfortTabPosition.Off) return;
             var pieces = new List<Piece>();
             native.GetAvailablePiecesWithTag(-1, table, pieces);
             foreach (var p in pieces)
@@ -182,7 +195,11 @@ internal sealed class HammerLayoutView : IPieceList
         }
         if (!active || tagId == -1)
         {
+            int start = resultOut.Count;
             native.GetAvailablePiecesWithTag(tagId, table, resultOut);
+            // Simple tools skip UpdateAvailableTags, so rows may still belong to the previous tool.
+            if (active && !table.m_hideAdvancedMenu && rows.Exists(r => r.Rule != null))
+                OrderShowAll(resultOut, start);
             return;
         }
         if (!byId.TryGetValue(tagId, out var row)) return;
@@ -210,6 +227,40 @@ internal sealed class HammerLayoutView : IPieceList
             if (eligible.TryGetValue(name, out var piece)) resultOut.Add(piece);
     }
 
+    private void OrderShowAll(IList<Piece> pieces, int start)
+    {
+        // Only reorder the provider's available pieces. Keep special tools in their original slots.
+        var remaining = new List<Piece?>(pieces.Count - start);
+        var indices = new Dictionary<string, int>(pieces.Count - start, StringComparer.Ordinal);
+        for (int i = start; i < pieces.Count; ++i)
+        {
+            var piece = pieces[i];
+            if (!Ordinary(piece)) continue;
+            indices[PieceOverrideManager.LayoutPieceName(piece)] = remaining.Count;
+            remaining.Add(piece);
+        }
+
+        int next = start;
+        void Place(Piece piece)
+        {
+            while (!Ordinary(pieces[next])) ++next;
+            pieces[next++] = piece;
+        }
+
+        foreach (var row in rows)
+        {
+            if (row.Rule == null) continue;
+            foreach (var name in row.Rule.Pieces)
+            {
+                if (!indices.TryGetValue(name, out int index) || remaining[index] is not { } piece) continue;
+                Place(piece);
+                remaining[index] = null; // The first tab containing this piece wins.
+            }
+        }
+        foreach (var piece in remaining)
+            if (piece != null) Place(piece);
+    }
+
     // Infinity Hammer decorates Categories during Awake. Its outer lists own its
     // special hammer and pinned tools, and delegate ordinary Hammer rows to this slot.
     [HarmonyPatch(typeof(BuildUi), "Awake")]
@@ -235,7 +286,7 @@ internal sealed class HammerLayoutView : IPieceList
         {
             var list = ___m_pieceLists[___m_currentPieceList];
             if (list is not HammerLayoutView && list.GetType() != typeof(ByUsagePieceList)) return;
-            bool enabled = ___m_currentBuildTool && (DataForgePlugin.ShowPieceComfortInHammer ||
+            bool enabled = ___m_currentBuildTool && (DataForgePlugin.ComfortTab != ComfortTabPosition.Off ||
                 (DataForgePlugin.PieceOverridesEnabled &&
                     (Rules(___m_currentBuildTool) != null || PieceOverrideManager.GetUsageTags()?.Collisions.Count > 0)));
             if (enabled && list is ByUsagePieceList original)

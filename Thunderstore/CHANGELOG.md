@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.4
+
+- **Show All** and search results now follow the tab and piece order in your active hammer layout. Pieces listed in multiple tabs appear once at their first position. Unlisted pieces stay at the end in their original order. Each player still sees only the pieces available to them.
+- Opening **Comfort** keeps build icons the same size. The breakdown now sits to the right of the build menu and follows its position, height and theme. When the list overflows, a thin scrollbar appears. Scroll one row per wheel notch regardless of **Piece Scroll Mode**.
+- In **2 - Misc**, set **Comfort Tab** to **Top** (below **Show All**, the default), **Bottom** or **Off**. **Show Comfort In Hammer** now controls only icon values, estimated gains and group highlights. If you previously turned it off to hide the category, set **Comfort Tab** to **Off** as well.
+- The comfort panel now uses Valheim's translation for Shelter. The English fallback shows **Shelter +0** outdoors. Existing custom translations are preserved.
+
 ## 1.4.3
 
 - Open **Categories → Comfort** below **Show All** to see the comfort pieces available on your current build tool, grouped by type and sorted by value. Pieces stay in their usual categories, and your hammer layout files stay unchanged.

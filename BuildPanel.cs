@@ -63,7 +63,7 @@ internal sealed partial class BuildPanel : MonoBehaviour
 
     [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyAfter(SearsCatalogCompatibility.PluginGuid, "Azumatt.AAABuildMenu")]
     private static void Postfix(BuildUi __instance, ScrollRect ___m_pieceScrollRect, ScrollRect ___m_tagListScrollRect,
-        RectTransform ___m_tagListContainer, RectTransform ___m_pieceView)
+        RectTransform ___m_tagListContainer)
     {
         if (!__instance.isActiveAndEnabled || !Player.m_localPlayer) return;
         var panel = __instance.transform.Find("bar/SelectionWindow") as RectTransform;
@@ -73,7 +73,6 @@ internal sealed partial class BuildPanel : MonoBehaviour
         if (!panel!.TryGetComponent(out BuildPanel owner)) owner = panel.gameObject.AddComponent<BuildPanel>();
         try
         {
-            owner.pieceView = ___m_pieceView;
             owner.Open(__instance, panel, ___m_pieceScrollRect, layout, ___m_tagListScrollRect, ___m_tagListContainer);
         }
         catch (Exception ex)
@@ -398,7 +397,6 @@ internal sealed partial class BuildPanel : MonoBehaviour
     {
         if (viewportChanged)
         {
-            if (comfortVisible) FitComfortPanel();
             Canvas.ForceUpdateCanvases();
             measuredCanvasScale = rootCanvas.scaleFactor;
             if (FitFooterToViewport()) Canvas.ForceUpdateCanvases();
@@ -423,7 +421,7 @@ internal sealed partial class BuildPanel : MonoBehaviour
         var mode = PieceScroll.Value;
         var module = EventSystem.current ? EventSystem.current.currentInputModule : null;
         float perTick = module ? module!.ConvertPointerEventScrollDeltaToTicks(Vector2.up).y : 1f;
-        if (comfortVisible) comfortScroll.scrollSensitivity = RowHeight * perTick;
+        if (comfortVisible) UpdateComfortScroll(perTick);
         if (mode == PieceScrollMode.Vanilla || !module)
         {
             pieceScroll.scrollSensitivity = originalScrollSensitivity;

@@ -9,7 +9,7 @@ namespace DataForge;
 internal static partial class PieceOverrideManager
 {
     private const string LayoutHeader = "# Full build menu. Move tab blocks or piece lines to change their order.\n" +
-        "# A piece may be listed in several tabs. Show All follows the player's available pieces.\n";
+        "# Show All lists available pieces in tab order. The first occurrence wins. Unlisted pieces come last.\n";
 
     // Build both modes from provider registrations. Never switch the live world's
     // merge setting or patch prefabs to generate the inactive file.

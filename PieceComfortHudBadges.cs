@@ -88,8 +88,10 @@ internal static class PieceComfortHudBadges
         GameObject root = button.gameObject;
         Piece piece = button.Piece;
         bool visible = piece != null && !VeiledRecipesSoftCompat.ShouldMaskPiece(player, piece);
+        int gain = 0;
         if (visible && piece != null && DataForgePlugin.ShowPieceComfortInHammer && piece.m_comfort > 0)
         {
+            gain = BuildPanel.ComfortView?.EstimatedGain(piece) ?? 0;
             TMP_Text badge = GetOrCreateBadge(hud, root, BadgeObjectName, fitCell: true);
             if (badge != null)
             {
@@ -101,7 +103,6 @@ internal static class PieceComfortHudBadges
         }
         else HideBadge(root);
 
-        int gain = visible && piece != null && piece.m_comfort > 0 ? BuildPanel.ComfortView?.EstimatedGain(piece) ?? 0 : 0;
         if (gain > 0)
         {
             var delta = GetOrCreateBadge(hud, root, GainObjectName, fitCell: true);

@@ -34,10 +34,14 @@ internal static class LocalizationOverrideManager
     private const int MaxTokensPerLanguage = 8192;
     private const int MaxTokenLength = 128;
     private const int MaxTextLength = 4096;
+    internal const string ComfortShelter = "Base 1   $se_shelter_name +1";
+    internal const string ComfortOutside = "Base 1   $se_shelter_name +0";
+    private const string ComfortShelterKorean = "기본 1   $se_shelter_name +1";
+    private const string ComfortOutsideKorean = "기본 1   $se_shelter_name 없음";
     private static readonly (string Token, string Text)[] BuiltInEnglishTranslations =
     {
-        ("$df_comfort_shelter", "Base 1   Shelter +1"),
-        ("$df_comfort_outside", "Base 1   No shelter"),
+        ("$df_comfort_shelter", ComfortShelter),
+        ("$df_comfort_outside", ComfortOutside),
         ("$df_comfort_pieces", "Pieces"),
         ("$df_se_tooltip_attack_damage", "{0} attack damage: <color=orange>x{1}%</color>"),
         ("$df_se_tooltip_raise_skill", "{0} skill XP: <color=orange>{1}</color>"),
@@ -48,8 +52,8 @@ internal static class LocalizationOverrideManager
     };
     private static readonly (string Token, string Text)[] BuiltInKoreanTranslations =
     {
-        ("$df_comfort_shelter", "기본 1   피난처 +1"),
-        ("$df_comfort_outside", "기본 1   피난처 없음"),
+        ("$df_comfort_shelter", ComfortShelterKorean),
+        ("$df_comfort_outside", ComfortOutsideKorean),
         ("$df_comfort_pieces", "건축물"),
         ("$df_se_tooltip_attack_damage", "{0} 공격 피해: <color=orange>x{1}%</color>"),
         ("$df_se_tooltip_raise_skill", "{0} 기술 경험치: <color=orange>{1}</color>"),
@@ -58,6 +62,21 @@ internal static class LocalizationOverrideManager
         ("$df_se_tooltip_max_eitr", "최대 에이트르: <color=orange>{0}</color>"),
         ("$df_skill_all", "전체")
     };
+
+    // Valheim resolves only one level of tokens. Expand just the shelter name on the
+    // local client and recognize existing generated lines without rewriting users' files.
+    internal static string FormatComfortLine(string line, string shelterName)
+    {
+        string template = line switch
+        {
+            "Base 1   Shelter +1" => ComfortShelter,
+            "Base 1   No shelter" => ComfortOutside,
+            "기본 1   피난처 +1" => ComfortShelterKorean,
+            "기본 1   피난처 없음" => ComfortOutsideKorean,
+            _ => line
+        };
+        return template.Replace("$se_shelter_name", shelterName);
+    }
 
     private static readonly object StateLock = new();
     private static readonly IDeserializer Deserializer = new DeserializerBuilder()

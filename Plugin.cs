@@ -19,7 +19,7 @@ namespace DataForge;
 public class DataForgePlugin : BaseUnityPlugin
 {
     internal const string ModName = "DataForge";
-    internal const string ModVersion = "1.4.3";
+    internal const string ModVersion = "1.4.4";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -55,6 +55,7 @@ public class DataForgePlugin : BaseUnityPlugin
     private static ConfigEntry<float> _itemWeightMultiplier = null!;
     private static ConfigEntry<UpgradeMaterialScalingMode> _upgradeMaterialScaling = null!;
     private static ConfigEntry<Toggle> _showPieceComfortInHammer = null!;
+    private static ConfigEntry<ComfortTabPosition> _comfortTab = null!;
     private static ConfigEntry<Toggle> _highlightStationExtensionsInHammer = null!;
     private static ConfigEntry<Toggle> _ignoreStationExtensionSpacing = null!;
     private static ConfigEntry<int> _fireplaceFuelMultiplier = null!;
@@ -82,6 +83,7 @@ public class DataForgePlugin : BaseUnityPlugin
     }
 
     internal enum PieceScrollMode { Row, Page, Vanilla }
+    internal enum ComfortTabPosition { Top, Bottom, Off }
     internal enum PanelButtonMode { Off = 0, On = 1, Auto = 2 }
 
     internal static bool IsSourceOfTruth => ConfigSync.IsSourceOfTruth;
@@ -109,6 +111,12 @@ public class DataForgePlugin : BaseUnityPlugin
     internal static float ItemWeightMultiplier => Math.Min(2f, Math.Max(0f, _itemWeightMultiplier.Value));
     internal static UpgradeMaterialScalingMode UpgradeMaterialScaling => _upgradeMaterialScaling.Value;
     internal static bool ShowPieceComfortInHammer => _showPieceComfortInHammer.Value.IsOn();
+    internal static ComfortTabPosition ComfortTab => _comfortTab.Value switch
+    {
+        ComfortTabPosition.Top => ComfortTabPosition.Top,
+        ComfortTabPosition.Bottom => ComfortTabPosition.Bottom,
+        _ => ComfortTabPosition.Off
+    };
     internal static bool HighlightStationExtensionsInHammer => _highlightStationExtensionsInHammer.Value.IsOn();
     internal static bool IgnoreStationExtensionSpacing => _ignoreStationExtensionSpacing.Value.IsOn();
     internal static int ConfiguredFireplaceFuelMultiplier => Math.Min(FireplaceFuelMultiplierLimit, Math.Max(1, _fireplaceFuelMultiplier.Value));
@@ -211,14 +219,19 @@ public class DataForgePlugin : BaseUnityPlugin
             "2 - Misc",
             "Show Comfort In Hammer",
             Toggle.On,
-            "Show orange comfort values and a Comfort category with nearby contributions and estimated gains.",
+            "Show comfort values, estimated gains and group highlights on build icons. Does not change the Comfort tab.",
             synchronizedSetting: false,
             order: 300);
-        _showPieceComfortInHammer.SettingChanged += (_, _) =>
-        {
-            HammerLayoutView.RefreshOpenMenu();
-            PieceComfortHudBadges.RefreshVisibleHud();
-        };
+        _showPieceComfortInHammer.SettingChanged += (_, _) => PieceComfortHudBadges.RefreshVisibleHud();
+
+        _comfortTab = ConfigEntry(
+            "2 - Misc",
+            "Comfort Tab",
+            ComfortTabPosition.Top,
+            "Place Comfort below Show All (Top) or at the end of Categories (Bottom). Off hides only the tab and its panel. Independent of Show Comfort In Hammer.",
+            synchronizedSetting: false,
+            order: 275);
+        _comfortTab.SettingChanged += (_, _) => HammerLayoutView.RefreshOpenMenu();
 
         _highlightStationExtensionsInHammer = ConfigEntry(
             "2 - Misc",
