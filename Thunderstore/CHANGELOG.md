@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.5
+
+- Fixed a scaling issue in the Hammer menu. If you change the resolution or GUI scale while the menu is closed, the rows in **Categories** and **Materials** now match the height and text size of **Show All** when you reopen it.
+
 ## 1.4.4
 
 - **Show All** and search results now follow the tab and piece order in your active hammer layout. Pieces listed in multiple tabs appear once at their first position. Unlisted pieces stay at the end in their original order. Each player still sees only the pieces available to them.

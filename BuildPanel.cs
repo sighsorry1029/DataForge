@@ -608,6 +608,24 @@ internal sealed partial class BuildPanel : MonoBehaviour
     }
 }
 
+// BuildUi detaches pooled tags with their world scale intact. If the HUD scale changes
+// while detached, reparenting leaves them at the old size next to the fixed Show All row.
+[HarmonyPatch(typeof(BuildUi), "CreateTagButtonFromPool", typeof(string), typeof(int), typeof(bool))]
+internal static class BuildPanelTagScale
+{
+    private static void Prefix(Stack<BuildUiTagButton> ___m_tagButtonPool, out BuildUiTagButton? __state) =>
+        __state = ___m_tagButtonPool.Count > 0 ? ___m_tagButtonPool.Peek() : null;
+
+    private static void Postfix(BuildUiTagButton? __state, RectTransform ___m_tagListScrollContent, GameObject ___m_tagButtonPrefab)
+    {
+        if (!__state || !___m_tagButtonPrefab) return;
+        var button = __state!.transform;
+        if (button.parent != ___m_tagListScrollContent) return;
+        var scale = ___m_tagButtonPrefab.transform.localScale;
+        if (button.localScale != scale) button.localScale = scale;
+    }
+}
+
 internal sealed class BuildPanelDrag : MonoBehaviour, IInitializePotentialDragHandler, IBeginDragHandler, IDragHandler, IEndDragHandler
 {
     internal BuildPanel Owner = null!;
