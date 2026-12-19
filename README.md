@@ -65,22 +65,27 @@ Drag empty space to move the build window. At the bottom left, click the curved 
 
 In **3 - Build Panel**, **Panel Buttons** controls all four buttons. **On** always shows them (default). **Auto** reveals the pair nearest the pointer. **Off** hides both pairs and keeps your saved layout and lock state. Switch back to **On** or **Auto** to use the buttons again.
 
-Scroll over the piece list to move one row by default. Station-extension highlights are also a client setting.
+Use **Piece Scroll Mode** to scroll one row at a time (default), one page at a time, or at the vanilla speed. **Highlight Station Extensions In Hammer** highlights matching stations and extensions when you hover over either one.
 
-Choose **Categories → Comfort** to see the comfort pieces available on your current tool. They stay in their usual categories. The side panel matches the build menu and shows your base comfort, shelter bonus and the pieces that count within 10 m. Hover over a piece to highlight the current contributor in its group.
+Choose **Categories → Comfort** to see the comfort pieces available on your current tool. They stay in their usual categories. The panel shows your base comfort, shelter bonus and the pieces that count within 10 m. Hover over a piece to highlight the current contributor in its group.
 
-The panel follows the build menu and matches its height without shrinking the build icons. If the list overflows, scroll over the panel to move one row per wheel notch or drag the thin scrollbar.
+If the list overflows, scroll over the panel to move one row per wheel notch or drag the thin scrollbar.
 
 Orange numbers show each piece's value. Green **+N** estimates the extra comfort you would gain if the piece were active and in range. A 5-point chair replacing a 3-point chair adds **+2**. Outdoors, find shelter first.
 
-Two client settings in **2 - Misc** work independently and leave your layout files unchanged.
+The three comfort settings in **3 - Build Panel** work independently and leave your layout files unchanged.
 
 - **Comfort Tab** places the category below **Show All** (**Top**, default) or at the end of the list (**Bottom**). **Off** hides the category and its panel.
+- **Comfort Panel** defaults to **Inside**. The grid keeps its column count and uses smaller icons to make room. Choose **Outside** for a translucent panel to the right of the menu with the usual icon size. You can switch while the tab is open.
 - **Show Comfort In Hammer** controls the numbers and group highlights on build icons. You can keep the Comfort tab open with these turned off.
 
 ## Gameplay settings
 
-Open `BepInEx/config/sighsorry.DataForge.cfg` for global settings.
+Open Configuration Manager or `BepInEx/config/sighsorry.DataForge.cfg`. The server syncs **1 - General** and **2 - Gameplay**. **3 - Build Panel** is local to each player.
+
+If you customized **2 - Misc**, set those options again in **2 - Gameplay** or **3 - Build Panel**. The old values do not carry over.
+
+Under **2 - Gameplay**, you can change the following settings.
 
 | Setting | Default | In game |
 | --- | --- | --- |
@@ -90,6 +95,8 @@ Open `BepInEx/config/sighsorry.DataForge.cfg` for global settings.
 | Fireplace Fuel Multiplier | 10 | A wood torch holds 40 fuel and a hearth holds 200. Set to 1 for their original capacities. Stored fuel survives a reduction. |
 
 ## Compatibility
+
+The Hammer menu uses thin scrollbars for the category and piece lists. If you use **ZenUI**, its **Thin Scroll Bars** setting controls both lists. Turn it off to keep the original width.
 
 DataForge can edit content that other mods register on the host or server. If a prefab is missing from a reference, check that its mod loads that prefab there. With **ValheimCuisine**, DataForge reapplies explicit cooking and fermentation conversions after a settings reload. With **VNEI**, it refreshes affected recipe views.
 

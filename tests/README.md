@@ -34,13 +34,21 @@ In the Categories menu, remove `piece_chest_wood` from Furniture and add it to D
 
 Open and close the Hammer at 1280×720 with GUI scale at 100%. Switch to 1920×1080 and reopen it. Check that **Show All**, **Comfort** and **Misc.** have equal row heights and text sizes. Repeat in reverse, then change only GUI scale between 80% and 125% while the menu is closed. Switch to Materials and back to check buttons reused across lists.
 
+With DataForge alone, check that both Hammer scrollbars are 4 UI units wide while open and return to their original widths and positions on close. Repeat with ZenUI's **Thin Scroll Bars** enabled and disabled, rejoining the world after each change. Both bars should follow ZenUI in either case. Switch between Categories, Recent and Favorites at 5, 12 and 20 columns and check that the grid keeps the selected column count.
+
+Open **Comfort** and switch **3 - Build Panel → Comfort Panel** between **Inside** (default) and **Outside** without closing the menu. Check that the contributions and column count stay the same. Resize to the minimum and back, scroll the list and repeat the switch. Inside should fit beside the grid, clear of the footer. Outside should restore the full grid width and align the translucent panel with the visible wooden frame. Check the grid width again after leaving the tab, disabling **Comfort Tab** and reopening the menu.
+
+In **Outside**, check that the line below the shelter bonus aligns with the Hammer tab underline and the bottom of the panel follows the wooden frame. Switch **Panel Buttons** between **On**, **Auto** and **Off** at 80%, 100% and 125% GUI scale. Hiding the buttons should expand the Hammer grid while the Comfort subtotal keeps the same height and position.
+
 For **Show All**, put a custom tab with two unlocked pieces in reverse order above Crafting. Leave one of them in Crafting as well. Remove two other pieces from all tabs. Check that the first two lead the grid once each, the omitted pair stays in its original order at the end, and repair and remove stay in place. Swap the tabs while the menu is open. Check the new first occurrence, search results, locked pieces, and that moving Comfort leaves the order unchanged. Switch to a tool without categories and check its original order.
 
 With Artisan Mastery 1.1.2 and Odin's Kingdom 1.6.3 installed, compare the original tools and the merged Hammer with empty YAML. With all pieces available, Distant Origins Decor contains 68 Artisan pieces and Stone Building contains 87 Odin pieces. Check that the three Artisan workstations remain in Crafting and Distant Origins. Repeat with the two PieceManager constructor postfixes applied in reverse order. Hide a recipe, explicitly add one Odin gate to the Artisan tab, then clear the rule. Verify the original-tool reference and Show All throughout.
 
 Open the modern build menu with several rows of unlocked pieces. Left-drag the panel background, an empty grid cell and the bottom margin. Start a drag on a piece, tab, search field, scrollbar and column button, and verify the window stays put. Scroll with the wheel over empty space. Turn off Move Panel and verify empty-grid drags scroll again. Scroll up and down over the column count. Check that one notch changes one column, and scrolling past 5 or 20 keeps the list in place. Drag the lower-right arrow at 5, 12 and 20 columns. Count the icons in a full row, check that the last icon reaches the right padding and that controller navigation moves down one row. Filter to three pieces and clear the search. The icons should keep their size as the scrollbar hides and reappears. Reopen at a non-default size and repeat with SearsCatalog's pooled grid. When AAABuildMenu supplies its own modern grips, check only one set responds.
 
-Check that Configuration Manager shows only **Panel Buttons** and **Piece Scroll Mode** under **3 - Build Panel**. In Auto, approach each corner separately, then drag the resize grip out of its corner. At different HUD scales the piece viewport should sit two screen pixels above both pairs. In Off, check that all four buttons release their space and input. Reopen and confirm the saved layout and lock state.
+In Configuration Manager, check that **3 - Build Panel** lists **Panel Buttons**, **Piece Scroll Mode**, **Show Comfort In Hammer**, **Comfort Tab**, **Comfort Panel** and **Highlight Station Extensions In Hammer** in that order. Position, size, movement, lock state and column count stay hidden. Toggle both highlight settings and check that the window stays in place.
+
+Set **Panel Buttons** to **Auto**, approach each corner separately, then drag the resize grip out of its corner. At different HUD scales the piece viewport should sit two screen pixels above both pairs. In Off, check that all four buttons release their space and input. Reopen and confirm the saved layout and lock state.
 
 Move and resize the window and change the column count. Lock it from the left corner. Check that panel drags and reset are disabled while wheel, piece selection and list scrolling still work. Unlock and reset. The two geometry offsets should return to zero and the column count should stay put. Repeat with SearsCatalog's own initial geometry and with Move Panel set to Off in the local config.
 
@@ -122,7 +130,7 @@ method signature. Game patch installation still needs the checks below.
 Use a disposable world and the same DataForge DLL/config on client, host and
 dedicated server. Repeat with AzuCraftyBoxes 1.8.27 installed and absent.
 
-1. Set `2 - Misc` / `Fireplace Fuel Multiplier` to 10. Place a wood torch and a
+1. Set `2 - Gameplay` / `Fireplace Fuel Multiplier` to 10. Place a wood torch and a
    hearth; they must show maxima of 40 and 200, with original starting fuel and
    burn speed. A mod fireplace with an original capacity of 200 must show 2000.
    Change the multiplier repeatedly; each result must use the original baseline.

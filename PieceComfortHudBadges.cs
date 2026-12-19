@@ -420,7 +420,8 @@ internal static class PieceComfortHudBadges
             rect.offsetMin = Vector2.zero;
             rect.offsetMax = new Vector2(-3f, 0f);
             text.enableAutoSizing = true;
-            text.fontSizeMin = 5;
+            // The inside Comfort panel can leave less than five units per half-cell.
+            text.fontSizeMin = 1;
             text.fontSizeMax = 20;
             text.overflowMode = TextOverflowModes.Truncate;
         }

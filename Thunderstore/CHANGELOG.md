@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.6
+
+- **If you customized 2 - Misc**, set those options again after updating. Server settings moved to **2 - Gameplay** and personal Hammer settings moved to **3 - Build Panel**. Values from the old section do not carry over.
+- Choose **Comfort Panel** in **3 - Build Panel** while the Hammer menu is open. **Inside** (default) fits the breakdown beside the grid and shrinks icons to keep your column count. **Outside** keeps the usual icon size and shows a translucent panel to the right.
+- The compact Comfort panel leaves more room for the list. In **Outside** mode, the header lines up with the Hammer tabs and the **Pieces** total keeps its height when you hide the panel buttons. Comfort numbers also fit smaller build icons.
+- The Hammer menu now uses thinner scrollbars for categories and pieces. If you use **ZenUI**, its **Thin Scroll Bars** setting controls both lists.
+
 ## 1.4.5
 
 - Fixed a scaling issue in the Hammer menu. If you change the resolution or GUI scale while the menu is closed, the rows in **Categories** and **Materials** now match the height and text size of **Show All** when you reopen it.

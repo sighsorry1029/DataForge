@@ -13,11 +13,15 @@ internal sealed partial class BuildPanel
     private static readonly AccessTools.FieldRef<BuildUi, int> SelectedList =
         AccessTools.FieldRefAccess<BuildUi, int>("m_currentPieceList");
     private const float ComfortWidth = 258f, ComfortGap = 14f, RowHeight = 40f;
-    private const float ListTop = 105f, ListBottom = 65f;
+    private const float ListTop = 62f, ListBottom = 36f;
     private static readonly Color Gold = new(1f, .74f, .24f);
     private static readonly Color Paper = new(1f, .94f, .82f);
     private static readonly Color RowShade = new(0f, 0f, 0f, .36f);
-    private RectTransform comfortRoot = null!, rowContent = null!;
+    private static readonly Color OutsideShade = new(.065f, .055f, .05f, .78f);
+    private RectTransform pieceView = null!, comfortRoot = null!, rowContent = null!;
+    private RectTransform titleBand = null!, headerRule = null!, footerRule = null!;
+    private RectTransform? tabBorder;
+    private float? comfortRight;
     private RectTransform barTrack = null!, barThumb = null!;
     private ScrollRect comfortScroll = null!;
     private TMP_Text totalLabel = null!, totalValue = null!, shelterLabel = null!, piecesLabel = null!, piecesValue = null!;
@@ -51,12 +55,11 @@ internal sealed partial class BuildPanel
             if (selected)
             {
                 if (!comfortRoot) CreateComfortPanel();
-                ApplyComfortTheme();
                 comfortVisible = true;
                 comfortRoot!.gameObject.SetActive(true);
                 rowContent.anchoredPosition = Vector2.zero;
                 comfortScroll.StopMovement();
-                UpdateScrollDistance();
+                PlaceComfortPanel();
             }
             else HideComfort();
         }
@@ -73,6 +76,7 @@ internal sealed partial class BuildPanel
         if (!comfortVisible) return;
         comfortVisible = false;
         if (comfortRoot) comfortRoot.gameObject.SetActive(false);
+        if (RestorePieceWidth() && opened) Reflow(true, true);
         foreach (var row in comfortRows)
             if (row.Icon) row.Icon.sprite = null;
         nearby.Clear();
@@ -160,43 +164,127 @@ internal sealed partial class BuildPanel
     {
         comfortScroll.scrollSensitivity = RowHeight * perTick;
         // The visible strip is two screen pixels. The wider transparent handle remains draggable.
-        float width = 2f / Mathf.Max(.01f, rootCanvas.scaleFactor);
+        float width = 2f / Mathf.Max(.01f, rootCanvas.scaleFactor * comfortRoot.localScale.x);
         barTrack.sizeDelta = barThumb.sizeDelta = new Vector2(width, 0f);
     }
 
-    private void ApplyComfortTheme()
+    private void PlaceComfortPanel()
     {
-        // The build window's litpanel material supplies the lighting, not just the sprite.
-        var source = window.Find("Background")?.GetComponent<Image>();
         var frame = comfortRoot.GetComponent<Image>();
-        frame.sprite = source ? source!.overrideSprite : null;
-        frame.material = source ? source!.material : null;
-        frame.color = source ? source!.color : new Color(.09f, .09f, .11f, .97f);
-        if (!source) return;
-        frame.type = source!.type;
-        frame.pixelsPerUnitMultiplier = source.pixelsPerUnitMultiplier;
-        frame.fillCenter = source.fillCenter;
-        frame.preserveAspect = source.preserveAspect;
+        if (pieceView && DataForgePlugin.ComfortPanel.Value == DataForgePlugin.ComfortPanelPosition.Inside)
+        {
+            comfortRight ??= pieceView!.offsetMax.x;
+            comfortRoot.SetParent(pieceView.parent, false);
+            comfortRoot.anchorMin = Vector2.one;
+            frame.color = RowShade;
+            FitComfortBands(true);
+            Reflow(true, true);
+            return;
+        }
+
+        comfortRoot.SetParent(window, false);
+        comfortRoot.anchorMin = Vector2.right;
+        comfortRoot.localScale = Vector3.one;
+        // The wooden frame has transparent margins inside SelectionWindow.
+        comfortRoot.offsetMin = new Vector2(ComfortGap, 5f);
+        comfortRoot.offsetMax = new Vector2(ComfortGap + ComfortWidth, -6f);
+        tabBorder = window.Find("TabContainer/TabBorder") as RectTransform;
+        frame.color = OutsideShade;
+        if (RestorePieceWidth()) Reflow(true, true);
+        else
+        {
+            FitComfortBands(false);
+            UpdateScrollDistance();
+        }
+    }
+
+    private void FitComfortBands(bool inside)
+    {
+        const RectTransform.Edge top = RectTransform.Edge.Top, bottom = RectTransform.Edge.Bottom;
+        float header = 34.5f;
+        if (!inside)
+        {
+            // Only the header follows the Hammer tab underline.
+            header = tabBorder && tabBorder!.gameObject.activeInHierarchy
+                ? comfortRoot.rect.yMax - comfortRoot.InverseTransformPoint(tabBorder.TransformPoint(tabBorder.rect.center)).y
+                : 48f;
+            header = Mathf.Clamp(header, 46f, ListTop - 2f);
+        }
+
+        float titleTop = inside ? 6f : 2f, titleHeight = inside ? 28f : 25f;
+        titleBand.SetInsetAndSizeFromParentEdge(top, titleTop, titleHeight);
+        totalLabel.rectTransform.SetInsetAndSizeFromParentEdge(top, titleTop, titleHeight);
+        totalValue.rectTransform.SetInsetAndSizeFromParentEdge(top, titleTop, titleHeight);
+        shelterLabel.rectTransform.SetInsetAndSizeFromParentEdge(top, inside ? 36f : 27f, inside ? 24f : header - 29f);
+        // At small GUI scales a one-unit rule can fall between two screen pixels.
+        float stroke = inside ? 1f : Mathf.Max(1f, 1f / Mathf.Max(.01f, rootCanvas.scaleFactor));
+        headerRule.SetInsetAndSizeFromParentEdge(top, header - stroke * .5f, stroke);
+
+        // Keep the subtotal anchored to the panel even when hiding the Hammer buttons expands the grid.
+        float footer = inside ? 32.5f : 38f;
+        footerRule.SetInsetAndSizeFromParentEdge(bottom, footer - stroke * .5f, stroke);
+        float inset = inside ? 6f : 1f;
+        float height = inside ? 25f : footer - 2f;
+        piecesLabel.rectTransform.SetInsetAndSizeFromParentEdge(bottom, inset, height);
+        piecesValue.rectTransform.SetInsetAndSizeFromParentEdge(bottom, inset, height);
+        float listBottom = inside ? ListBottom : footer + 2f;
+        var viewport = comfortScroll.viewport;
+        var bar = (RectTransform)comfortScroll.verticalScrollbar.transform;
+        viewport.offsetMin = new Vector2(viewport.offsetMin.x, listBottom);
+        bar.offsetMin = new Vector2(bar.offsetMin.x, listBottom);
+    }
+
+    private bool FitComfortPanel()
+    {
+        if (comfortVisible && comfortRight == null) FitComfortBands(false);
+        if (comfortRight is not float right || !pieceView) return false;
+        // Measure the full span before reserving space, including during repeated resize events.
+        var edge = pieceView.offsetMax;
+        float span = pieceView.rect.width + right - edge.x;
+        float height = pieceView.rect.height;
+        if (span <= 0f || height <= 0f) return false;
+        float width = Mathf.Clamp(span * .3f, 132f, 230f);
+        float gridRight = right - width - 6f;
+        bool changed = !Mathf.Approximately(edge.x, gridRight);
+        if (changed) pieceView.offsetMax = new Vector2(gridRight, edge.y);
+
+        // Keep the header, footer and at least two rows visible in short windows.
+        float scale = Mathf.Min(1f, Mathf.Min(width / 200f, height / (ListTop + ListBottom + 2f * RowHeight)));
+        comfortRoot.localScale = new Vector3(scale, scale, 1f);
+        comfortRoot.sizeDelta = new Vector2(width, height) / scale;
+        comfortRoot.anchoredPosition = new Vector2(right, edge.y);
+        return changed;
+    }
+
+    private bool RestorePieceWidth()
+    {
+        if (comfortRight is not float right) return false;
+        comfortRight = null;
+        if (!pieceView) return false;
+        pieceView.offsetMax = new Vector2(right, pieceView.offsetMax.y);
+        return true;
     }
 
     private void CreateComfortPanel()
     {
-        // Stretch along the window's outside edge without reserving any of the piece grid.
-        comfortRoot = Child(window, "DataForgeComfort", Vector2.right, Vector2.one,
-            new(ComfortGap, 0), new(ComfortGap + ComfortWidth, 0));
-        comfortRoot.gameObject.SetActive(false);
-        Paint(comfortRoot, Color.white, true);
+        // Let TMP initialize before setting the labels' auto-size limits.
+        comfortRoot = Child(window, "DataForgeComfort", Vector2.one, Vector2.one, Vector2.zero, Vector2.zero);
+        comfortRoot.pivot = Vector2.one;
+        Paint(comfortRoot, RowShade, true);
 
-        Paint(Child(comfortRoot, "Title", Vector2.up, Vector2.one, new(10,-58), new(-10,-11)), new Color(0, 0, 0, .42f));
-        Paint(Child(comfortRoot, "Rule", Vector2.up, Vector2.one, new(10,-59), new(-10,-57)), new Color(.93f,.54f,.07f,.95f));
-        totalLabel = ComfortLabel(Child(comfortRoot, "Total", Vector2.up, Vector2.one, new(20,-56), new(-72,-10)), 25, TextAlignmentOptions.Left);
-        totalValue = ComfortLabel(Child(comfortRoot, "Level", Vector2.one, Vector2.one, new(-84,-56), new(-20,-8)), 31, TextAlignmentOptions.Right);
+        titleBand = Child(comfortRoot, "Title", Vector2.up, Vector2.one, new(10,0), new(-10,0));
+        Paint(titleBand, new Color(0, 0, 0, .42f));
+        headerRule = Child(comfortRoot, "Rule", Vector2.up, Vector2.one, new(10,0), new(-10,0));
+        Paint(headerRule, new Color(.93f,.54f,.07f,.95f));
+        totalLabel = ComfortLabel(Child(comfortRoot, "Total", Vector2.up, Vector2.one, new(16,0), new(-68,0)), 18, TextAlignmentOptions.Left);
+        totalValue = ComfortLabel(Child(comfortRoot, "Level", Vector2.one, Vector2.one, new(-68,0), new(-16,0)), 20, TextAlignmentOptions.Right);
         totalLabel.color = totalValue.color = Gold;
-        shelterLabel = ComfortLabel(Child(comfortRoot, "Shelter", Vector2.up, Vector2.one, new(18,-95), new(-18,-65)), 17, TextAlignmentOptions.Center);
+        shelterLabel = ComfortLabel(Child(comfortRoot, "Shelter", Vector2.up, Vector2.one, new(12,0), new(-12,0)), 14, TextAlignmentOptions.Center);
         shelterLabel.color = new Color(.87f, .83f, .75f);
-        Paint(Child(comfortRoot, "Rule", Vector2.zero, Vector2.right, new(16,52), new(-16,53)), new Color(1,.72f,.32f,.55f));
-        piecesLabel = ComfortLabel(Child(comfortRoot, "Pieces", Vector2.zero, Vector2.right, new(20,11), new(-85,48)), 18, TextAlignmentOptions.Left);
-        piecesValue = ComfortLabel(Child(comfortRoot, "Subtotal", Vector2.right, Vector2.right, new(-85,11), new(-20,48)), 21, TextAlignmentOptions.Right);
+        footerRule = Child(comfortRoot, "Rule", Vector2.zero, Vector2.right, new(14,0), new(-14,0));
+        Paint(footerRule, new Color(1,.72f,.32f,.55f));
+        piecesLabel = ComfortLabel(Child(comfortRoot, "Pieces", Vector2.zero, Vector2.right, new(16,0), new(-68,0)), 15, TextAlignmentOptions.Left);
+        piecesValue = ComfortLabel(Child(comfortRoot, "Subtotal", Vector2.right, Vector2.right, new(-68,0), new(-16,0)), 17, TextAlignmentOptions.Right);
         piecesValue.color = Gold;
 
         var viewport = Child(comfortRoot, "Contributions", Vector2.zero, Vector2.one, new(10, ListBottom), new(-17, -ListTop));

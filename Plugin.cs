@@ -19,7 +19,7 @@ namespace DataForge;
 public class DataForgePlugin : BaseUnityPlugin
 {
     internal const string ModName = "DataForge";
-    internal const string ModVersion = "1.4.5";
+    internal const string ModVersion = "1.4.6";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -45,6 +45,10 @@ public class DataForgePlugin : BaseUnityPlugin
 
     private const long ReloadDelayTicks = TimeSpan.TicksPerSecond;
     private const int FireplaceFuelMultiplierLimit = 9999;
+    private const string GeneralSection = "1 - General";
+    private const string GameplaySection = "2 - Gameplay";
+    private const string PanelSection = "3 - Build Panel";
+
     private static ConfigEntry<Toggle> _serverConfigLocked = null!;
     private static ConfigEntry<Toggle> _enableItemOverrides = null!;
     private static ConfigEntry<Toggle> _enableRecipeOverrides = null!;
@@ -54,13 +58,13 @@ public class DataForgePlugin : BaseUnityPlugin
     private static ConfigEntry<int> _stackableStackMultiplier = null!;
     private static ConfigEntry<float> _itemWeightMultiplier = null!;
     private static ConfigEntry<UpgradeMaterialScalingMode> _upgradeMaterialScaling = null!;
-    private static ConfigEntry<Toggle> _showPieceComfortInHammer = null!;
-    private static ConfigEntry<ComfortTabPosition> _comfortTab = null!;
-    private static ConfigEntry<Toggle> _highlightStationExtensionsInHammer = null!;
     private static ConfigEntry<Toggle> _ignoreStationExtensionSpacing = null!;
     private static ConfigEntry<int> _fireplaceFuelMultiplier = null!;
 
-    internal const string PanelSection = "3 - Build Panel";
+    private static ConfigEntry<Toggle> _showPieceComfortInHammer = null!;
+    private static ConfigEntry<ComfortTabPosition> _comfortTab = null!;
+    internal static ConfigEntry<ComfortPanelPosition> ComfortPanel = null!;
+    private static ConfigEntry<Toggle> _highlightStationExtensionsInHammer = null!;
     internal static ConfigEntry<Toggle> MovePanel = null!;
     internal static ConfigEntry<PanelButtonMode> PanelButtons = null!;
     internal static ConfigEntry<Toggle> PanelLocked = null!;
@@ -84,6 +88,7 @@ public class DataForgePlugin : BaseUnityPlugin
 
     internal enum PieceScrollMode { Row, Page, Vanilla }
     internal enum ComfortTabPosition { Top, Bottom, Off }
+    internal enum ComfortPanelPosition { Inside, Outside }
     internal enum PanelButtonMode { Off = 0, On = 1, Auto = 2 }
 
     internal static bool IsSourceOfTruth => ConfigSync.IsSourceOfTruth;
@@ -128,7 +133,7 @@ public class DataForgePlugin : BaseUnityPlugin
         Config.SaveOnConfigSet = false;
 
         _serverConfigLocked = ConfigEntry(
-            "1 - General",
+            GeneralSection,
             "Lock Configuration",
             Toggle.On,
             "If on, the configuration is locked and can be changed by server admins only.",
@@ -136,7 +141,7 @@ public class DataForgePlugin : BaseUnityPlugin
         _ = ConfigSync.AddLockingConfigEntry(_serverConfigLocked);
 
         _enableItemOverrides = ConfigEntry(
-            "1 - General",
+            GeneralSection,
             "Enable Item Overrides",
             Toggle.On,
             "If on, item YAML overrides are applied to matching ObjectDB item prefabs.",
@@ -148,7 +153,7 @@ public class DataForgePlugin : BaseUnityPlugin
         };
 
         _enableRecipeOverrides = ConfigEntry(
-            "1 - General",
+            GeneralSection,
             "Enable Recipe Overrides",
             Toggle.On,
             "If on, recipe YAML overrides are applied to ObjectDB recipes.",
@@ -156,7 +161,7 @@ public class DataForgePlugin : BaseUnityPlugin
         _enableRecipeOverrides.SettingChanged += (_, _) => ApplyConfigChange(RecipeOverrideManager.ApplyCurrentConfiguration);
 
         _enableStatusEffectOverrides = ConfigEntry(
-            "1 - General",
+            GeneralSection,
             "Enable Status Effect Overrides",
             Toggle.On,
             "If on, status effect YAML overrides are applied to ObjectDB status effects.",
@@ -168,7 +173,7 @@ public class DataForgePlugin : BaseUnityPlugin
         };
 
         _enablePieceOverrides = ConfigEntry(
-            "1 - General",
+            GeneralSection,
             "Enable Piece Overrides",
             Toggle.On,
             "If on, piece YAML overrides are applied to matching prefabs and loaded pieces.",
@@ -180,7 +185,7 @@ public class DataForgePlugin : BaseUnityPlugin
         };
 
         _autoMergeHammers = ConfigEntry(
-            "1 - General",
+            GeneralSection,
             "Auto Merge Mod Hammers",
             Toggle.On,
             "If On, merge registered craftable mod build hammers into Hammer and apply hammerLayout.on.yml. If Off, apply hammerLayout.off.yml to the original tools.",
@@ -188,7 +193,7 @@ public class DataForgePlugin : BaseUnityPlugin
         _autoMergeHammers.SettingChanged += OnAutoMergeHammersChanged;
 
         _stackableStackMultiplier = ConfigEntry(
-            "2 - Misc",
+            GameplaySection,
             "Stackable Stack Multiplier",
             1,
             new ConfigDescription(
@@ -198,7 +203,7 @@ public class DataForgePlugin : BaseUnityPlugin
         _stackableStackMultiplier.SettingChanged += (_, _) => ApplyConfigChange(ItemOverrideManager.ApplyCurrentConfiguration);
 
         _itemWeightMultiplier = ConfigEntry(
-            "2 - Misc",
+            GameplaySection,
             "Item Weight Multiplier",
             1f,
             new ConfigDescription(
@@ -208,49 +213,22 @@ public class DataForgePlugin : BaseUnityPlugin
         _itemWeightMultiplier.SettingChanged += (_, _) => ApplyConfigChange(ItemOverrideManager.ApplyCurrentConfiguration);
 
         _upgradeMaterialScaling = ConfigEntry(
-            "2 - Misc",
+            GameplaySection,
             "Upgrade Material Scaling",
             UpgradeMaterialScalingMode.Vanilla,
             "Controls ordinary upgrade material costs. Vanilla follows the game's curve (1x, 2x, 4x at qualities 2, 3, 4). Flat uses the base upgrade amount at every quality. Reduced uses half the target quality times the base amount, rounded up. Exact-quality and Upgrader-only materials keep their own costs.",
             order: 350);
         _upgradeMaterialScaling.SettingChanged += (_, _) => ApplyConfigChange(RecipeOverrideManager.RefreshComputedRequirementState);
 
-        _showPieceComfortInHammer = ConfigEntry(
-            "2 - Misc",
-            "Show Comfort In Hammer",
-            Toggle.On,
-            "Show comfort values, estimated gains and group highlights on build icons. Does not change the Comfort tab.",
-            synchronizedSetting: false,
-            order: 300);
-        _showPieceComfortInHammer.SettingChanged += (_, _) => PieceComfortHudBadges.RefreshVisibleHud();
-
-        _comfortTab = ConfigEntry(
-            "2 - Misc",
-            "Comfort Tab",
-            ComfortTabPosition.Top,
-            "Place Comfort below Show All (Top) or at the end of Categories (Bottom). Off hides only the tab and its panel. Independent of Show Comfort In Hammer.",
-            synchronizedSetting: false,
-            order: 275);
-        _comfortTab.SettingChanged += (_, _) => HammerLayoutView.RefreshOpenMenu();
-
-        _highlightStationExtensionsInHammer = ConfigEntry(
-            "2 - Misc",
-            "Highlight Station Extensions In Hammer",
-            Toggle.On,
-            "If on, hovering a crafting station or station extension in the hammer tab highlights related station/extension pieces in pale cyan. This setting is client-side only.",
-            synchronizedSetting: false,
-            order: 250);
-        _highlightStationExtensionsInHammer.SettingChanged += (_, _) => PieceComfortHudBadges.RefreshVisibleHud();
-
         _ignoreStationExtensionSpacing = ConfigEntry(
-            "2 - Misc",
+            GameplaySection,
             "Ignore Station Extension Spacing",
             Toggle.On,
             "If on, station extensions ignore the vanilla spacing check against other station extensions, allowing close or overlapping extension placement. Other placement restrictions remain unchanged.",
             order: 200);
 
         _fireplaceFuelMultiplier = ConfigEntry(
-            "2 - Misc",
+            GameplaySection,
             "Fireplace Fuel Multiplier",
             10,
             $"Multiply the original fuel capacity of every finite, refillable fireplace, including its displayed maximum. 1 restores each fireplace's original capacity. Whole-number values are clamped to 1-{FireplaceFuelMultiplierLimit}. Existing fuel, starting fuel and burn speed are unchanged; excess stored fuel must burn down before more can be added.",
@@ -259,9 +237,47 @@ public class DataForgePlugin : BaseUnityPlugin
         ClampFireplaceFuelMultiplier();
 
         PanelButtons = ConfigEntry(PanelSection, "Panel Buttons", PanelButtonMode.On,
-            "Show the reset, lock, column and resize controls. Auto reveals the pair near the pointer. Off hides both pairs.", synchronizedSetting: false);
+            "Show the reset, lock, column and resize controls. Auto reveals the pair near the pointer. Off hides both pairs.",
+            synchronizedSetting: false, order: 400);
         PieceScroll = ConfigEntry(PanelSection, "Piece Scroll Mode", PieceScrollMode.Row,
-            "Mouse wheel distance in the build piece list per notch. Row moves one icon row, Page moves one viewport height, and Vanilla uses the original sensitivity.", synchronizedSetting: false);
+            "Mouse wheel distance in the build piece list per notch. Row moves one icon row, Page moves one viewport height, and Vanilla uses the original sensitivity.",
+            synchronizedSetting: false, order: 350);
+
+        _showPieceComfortInHammer = ConfigEntry(
+            PanelSection,
+            "Show Comfort In Hammer",
+            Toggle.On,
+            "Show comfort values, estimated gains and group highlights on build icons. Does not change the Comfort tab.",
+            synchronizedSetting: false,
+            order: 300);
+        _showPieceComfortInHammer.SettingChanged += (_, _) => PieceComfortHudBadges.RefreshVisibleHud();
+
+        _comfortTab = ConfigEntry(
+            PanelSection,
+            "Comfort Tab",
+            ComfortTabPosition.Top,
+            "Place Comfort below Show All (Top) or at the end of Categories (Bottom). Off hides only the tab and its panel. Independent of Show Comfort In Hammer.",
+            synchronizedSetting: false,
+            order: 275);
+        _comfortTab.SettingChanged += (_, _) => HammerLayoutView.RefreshOpenMenu();
+
+        ComfortPanel = ConfigEntry(
+            PanelSection,
+            "Comfort Panel",
+            ComfortPanelPosition.Inside,
+            "Inside shares the build menu with the piece grid. Outside shows the comfort breakdown to the right of the menu and keeps the icons at their usual size.",
+            synchronizedSetting: false,
+            order: 270);
+
+        _highlightStationExtensionsInHammer = ConfigEntry(
+            PanelSection,
+            "Highlight Station Extensions In Hammer",
+            Toggle.On,
+            "If on, hovering a crafting station or station extension in the hammer tab highlights related station/extension pieces in pale cyan. This setting is client-side only.",
+            synchronizedSetting: false,
+            order: 250);
+        _highlightStationExtensionsInHammer.SettingChanged += (_, _) => PieceComfortHudBadges.RefreshVisibleHud();
+
         MovePanel = HiddenPanelSetting("Move Panel", Toggle.On, "Allow dragging empty space to move the unlocked build panel.");
         PanelLocked = HiddenPanelSetting("Panel Locked", Toggle.Off, "Keep the panel position and size fixed.");
         PieceColumns = HiddenPanelSetting("Piece Columns", 12, "Number of pieces per row.",

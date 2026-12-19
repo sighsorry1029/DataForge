@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using HarmonyLib;
 using TMPro;
@@ -38,6 +39,7 @@ internal sealed partial class BuildPanel : MonoBehaviour
     private float measuredCanvasScale;
     private BuildPanelViewport viewportObserver = null!;
     private Vector2 measuredViewport;
+    private readonly List<(RectTransform rect, float inset, float width)> resizedScrollbars = new(2);
     private bool reservedScrollbar;
     private Vector2 originalViewportOffset;
     private TextMeshProUGUI valueLabel = null!;
@@ -63,7 +65,7 @@ internal sealed partial class BuildPanel : MonoBehaviour
 
     [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyAfter(SearsCatalogCompatibility.PluginGuid, "Azumatt.AAABuildMenu")]
     private static void Postfix(BuildUi __instance, ScrollRect ___m_pieceScrollRect, ScrollRect ___m_tagListScrollRect,
-        RectTransform ___m_tagListContainer)
+        RectTransform ___m_tagListContainer, RectTransform ___m_pieceView)
     {
         if (!__instance.isActiveAndEnabled || !Player.m_localPlayer) return;
         var panel = __instance.transform.Find("bar/SelectionWindow") as RectTransform;
@@ -73,6 +75,7 @@ internal sealed partial class BuildPanel : MonoBehaviour
         if (!panel!.TryGetComponent(out BuildPanel owner)) owner = panel.gameObject.AddComponent<BuildPanel>();
         try
         {
+            owner.pieceView = ___m_pieceView;
             owner.Open(__instance, panel, ___m_pieceScrollRect, layout, ___m_tagListScrollRect, ___m_tagListContainer);
         }
         catch (Exception ex)
@@ -115,6 +118,12 @@ internal sealed partial class BuildPanel : MonoBehaviour
             grid.enabled = true;
             if (fitter) fitter!.enabled = true;
         }
+        // ZenUI owns both bars even when its Thin Scroll Bars option is off.
+        if (!Chainloader.PluginInfos.TryGetValue("ZenDragon.ZenUI", out var zen) || !zen.Instance)
+        {
+            NarrowScrollbar(tagScroll);
+            NarrowScrollbar(pieceScroll);
+        }
         ReserveScrollbarSpace();
         if (SearsCatalogCompatibility.Installed)
         {
@@ -126,6 +135,18 @@ internal sealed partial class BuildPanel : MonoBehaviour
         HideGrip(window.parent, "AAABuildMenu_Move", "AAABuildMenu.DelegateGripHandle");
         PanelPosition.ConfigFile.SettingChanged += SettingsChanged;
         ReadSettings();
+    }
+
+    private void NarrowScrollbar(ScrollRect scroll)
+    {
+        const float width = 4f;
+        if (!scroll || !scroll.verticalScrollbar) return;
+        var rect = (RectTransform)scroll.verticalScrollbar.transform;
+        if (rect.parent != scroll.transform || rect.anchorMin.x != 1f || rect.anchorMax.x != 1f ||
+            rect.rect.width <= width) return;
+
+        resizedScrollbars.Add((rect, -rect.offsetMax.x, rect.rect.width));
+        rect.SetInsetAndSizeFromParentEdge(RectTransform.Edge.Right, -width / 2f, width);
     }
 
     private void ReserveScrollbarSpace()
@@ -175,20 +196,25 @@ internal sealed partial class BuildPanel : MonoBehaviour
 
     private void SettingsChanged(object sender, SettingChangedEventArgs args)
     {
-        if (!opened || saving || args.ChangedSetting.Definition.Section != PanelSection) return;
-        if (args.ChangedSetting == MovePanel || args.ChangedSetting == PanelLocked) UpdateHandles();
-        else if (args.ChangedSetting == PanelButtons)
+        if (!opened || saving) return;
+        var setting = args.ChangedSetting;
+        if (setting == ComfortPanel)
+        {
+            if (comfortVisible) PlaceComfortPanel();
+        }
+        else if (setting == MovePanel || setting == PanelLocked) UpdateHandles();
+        else if (setting == PanelButtons)
         {
             UpdateHandles();
             Reflow(true, true);
         }
-        else if (args.ChangedSetting == PieceColumns)
+        else if (setting == PieceColumns)
         {
             SetColumns(PieceColumns.Value);
             Reflow(false, true);
         }
-        else if (args.ChangedSetting == PieceScroll) UpdateScrollDistance();
-        else ReadSettings();
+        else if (setting == PieceScroll) UpdateScrollDistance();
+        else if (setting == PanelPosition || setting == PanelSizeOffset) ReadSettings();
     }
 
     private void UpdateHandles()
@@ -399,7 +425,9 @@ internal sealed partial class BuildPanel : MonoBehaviour
         {
             Canvas.ForceUpdateCanvases();
             measuredCanvasScale = rootCanvas.scaleFactor;
-            if (FitFooterToViewport()) Canvas.ForceUpdateCanvases();
+            bool footerChanged = FitFooterToViewport();
+            bool gridWidthChanged = FitComfortPanel();
+            if (footerChanged || gridWidthChanged) Canvas.ForceUpdateCanvases();
         }
         measuredViewport = pieceScroll.viewport.rect.size;
         float width = pool != null ? measuredViewport.x : pieceScroll.content.rect.width;
@@ -459,6 +487,9 @@ internal sealed partial class BuildPanel : MonoBehaviour
         foreignMover = null;
         foreach (var grip in hiddenGrips) if (grip) grip.SetActive(true);
         hiddenGrips.Clear();
+        foreach (var bar in resizedScrollbars)
+            if (bar.rect) bar.rect.SetInsetAndSizeFromParentEdge(RectTransform.Edge.Right, bar.inset, bar.width);
+        resizedScrollbars.Clear();
         if (reservedScrollbar)
         {
             if (pieceScroll && pieceScroll.viewport)
