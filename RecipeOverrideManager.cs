@@ -1091,10 +1091,11 @@ internal static class RecipeOverrideManager
         if (ObjectDB.instance != null)
         {
             ObservedRecipeObjects.AddRange(ObjectDB.instance.m_recipes.Where(recipe => recipe != null));
+            var currentObjects = new HashSet<Recipe>(ObservedRecipeObjects, ReferenceComparer<Recipe>.Instance);
             foreach (RecipeSlot slot in RecipeSlots.Values)
             {
                 Recipe? recipe = slot.Current;
-                if (recipe == null || !ObservedRecipeObjects.Any(current => ReferenceEquals(current, recipe)))
+                if (recipe == null || !currentObjects.Contains(recipe))
                 {
                     continue;
                 }
@@ -2065,17 +2066,20 @@ internal static class RecipeOverrideManager
                     .ToList();
 
                 return GeneratedArtifactWriter.GeneratedHeader(DomainName, OverrideFileName, "full scaffold") +
-                       DataForgeReferenceSections.SerializeReferenceSections(
+                       DataForgeReferenceSections.Prepare(
                            fullEntries,
                            entry => entry.SortKey,
                            entry => DataForgeOwnerResolver.GetPrefabOwnerName(entry.OwnerKey),
                            entry => entry.Entry,
-                           FullSerializer);
+                           FullSerializer).Serialize();
             },
             out error);
     }
 
     internal static bool TryRegenerateReferenceFile(out string path, out bool changed, out string error)
+        => TryWriteReference(true, out path, out changed, out error);
+
+    private static bool TryWriteReference(bool force, out string path, out bool changed, out string error)
     {
         path = Path.Combine(ConfigDirectory, ReferenceFileName);
         return GeneratedArtifactWriter.TryWriteReferenceIfReady(
@@ -2084,7 +2088,8 @@ internal static class RecipeOverrideManager
             OverrideFileName,
             CanBuildGeneratedArtifacts(),
             $"{DomainName} game data is not ready yet.",
-            BuildReferenceFileContent,
+            PrepareReference,
+            force,
             out changed,
             out error);
     }
@@ -2098,13 +2103,13 @@ internal static class RecipeOverrideManager
             return;
         }
 
-        if (!TryRegenerateReferenceFile(out _, out _, out string error))
+        if (!TryWriteReference(false, out _, out _, out string error))
         {
             DataForgePlugin.Log.LogWarning(error);
         }
     }
 
-    private static string? BuildReferenceFileContent()
+    private static DataForgeReferenceSections? PrepareReference()
     {
         EnsureConfigDirectoryAndDefaultOverride();
         CaptureAllBaselinesIfNeeded();
@@ -2113,11 +2118,6 @@ internal static class RecipeOverrideManager
             return null;
         }
 
-        return BuildReferenceArtifactContent();
-    }
-
-    private static string BuildReferenceArtifactContent()
-    {
         DataForgeResourceMap.PrepareForSorting();
         var referenceEntries = RecipeSlots.Values
             .Where(slot => slot.Current != null && slot.BaselineEnabled)
@@ -2132,7 +2132,7 @@ internal static class RecipeOverrideManager
             })
             .ToList();
 
-        return DataForgeReferenceSections.SerializeReferenceSections(
+        return DataForgeReferenceSections.Prepare(
             referenceEntries,
             entry => entry.SortKey,
             entry => DataForgeOwnerResolver.GetPrefabOwnerName(entry.OwnerKey),

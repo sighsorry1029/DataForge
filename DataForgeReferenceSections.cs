@@ -11,7 +11,7 @@ using ModAssetOwnership;
 
 namespace DataForge;
 
-internal static class DataForgeReferenceSections
+internal sealed class DataForgeReferenceSections
 {
     internal const string VanillaOwnerName = "Valheim";
     internal const string UnknownOwnerName = "Unknown / Untracked";
@@ -23,7 +23,15 @@ internal static class DataForgeReferenceSections
         public string OwnerName { get; set; } = UnknownOwnerName;
     }
 
-    internal static string SerializeReferenceSections<TSource, TOutput>(
+    internal readonly List<(string Owner, object Entry)> Entries = new();
+    private readonly Func<object, string> serializeEntry;
+
+    private DataForgeReferenceSections(Func<object, string> serializeEntry)
+    {
+        this.serializeEntry = serializeEntry;
+    }
+
+    internal static DataForgeReferenceSections Prepare<TSource, TOutput>(
         IEnumerable<TSource> entries,
         Func<TSource, string> getSortKey,
         Func<TSource, string> getOwnerName,
@@ -50,27 +58,29 @@ internal static class DataForgeReferenceSections
             .GroupBy(entry => entry.OwnerName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        var document = new DataForgeReferenceSections(value => serializer.Serialize(new[] { (TOutput)value }));
+        foreach (var section in sections)
+            foreach (var entry in section)
+                document.Entries.Add((section.Key, getOutput(entry.Entry)!));
+        return document;
+    }
+
+    internal string Serialize()
+    {
+        if (Entries.Count == 0) return "[]" + Environment.NewLine;
         StringBuilder builder = new();
-        bool wroteSection = false;
-        foreach (IGrouping<string, GroupedEntry<TSource>> section in sections)
+        string? previousOwner = null;
+        foreach (var entry in Entries)
         {
-            if (wroteSection)
+            if (entry.Owner != previousOwner)
             {
-                builder.AppendLine();
+                if (previousOwner != null) builder.AppendLine();
+                AppendSectionHeaderComment(builder, entry.Owner);
+                previousOwner = entry.Owner;
             }
-
-            AppendSectionHeaderComment(builder, section.Key);
-            foreach (GroupedEntry<TSource> entry in section)
-            {
-                string serializedEntry = CollapseScalarBlockListsToInlineLists(
-                    serializer.Serialize(new[] { getOutput(entry.Entry) }).TrimEnd('\r', '\n'));
-                builder.AppendLine(serializedEntry);
-            }
-
-            wroteSection = true;
+            builder.AppendLine(CollapseScalarBlockListsToInlineLists(serializeEntry(entry.Entry).TrimEnd('\r', '\n')));
         }
-
-        return wroteSection ? builder.ToString() : "[]" + Environment.NewLine;
+        return builder.ToString();
     }
 
     private static void AppendSectionHeaderComment(StringBuilder builder, string ownerName)

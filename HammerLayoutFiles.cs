@@ -71,14 +71,13 @@ internal static partial class PieceOverrideManager
         var manual = ResolvePieceCategoryMoveTables(GetActivePieceCategoryMoves(config, true));
         var supported = GetAllPieceTables().Where(tables.ContainsKey).ToList();
 
-        void Move(GameObject prefab, PieceTable target, IEnumerable<PieceTable> sources)
+        var nameOf = CachedPieceNames();
+        void Move(PieceMoveBatch<GameObject> batch, PieceTable target, IEnumerable<PieceTable> sources)
         {
-            if (!tables.TryGetValue(target, out var destination)) return;
-            string name = GetPrefabName(prefab);
+            if (batch.Empty || !tables.TryGetValue(target, out var destination)) return;
             foreach (var source in sources)
-                if (source != target) tables[source].RemoveAll(p => p && string.Equals(GetPrefabName(p), name, StringComparison.OrdinalIgnoreCase));
-            if (!destination.Any(p => p && string.Equals(GetPrefabName(p), name, StringComparison.OrdinalIgnoreCase)))
-                destination.Add(prefab);
+                if (source != target) batch.RemoveFrom(tables[source], removeInvalid: false);
+            batch.AppendTo(destination);
         }
 
         void ApplyGroups(List<PendingPieceCategoryMove> groups)
@@ -99,30 +98,27 @@ internal static partial class PieceOverrideManager
                 var redundant = TryResolveVanillaUsageTag(group.CategoryName, out var vanilla)
                     ? GetEmbeddedPieceManagerUsageTags(group.CategoryName) & ~vanilla : 0;
                 bool sourceOnly = group.ImportCategory.HasValue || config.AutoMerge;
+                var batch = new PieceMoveBatch<GameObject>(nameOf, tables[group.Source]);
                 foreach (var prefab in group.AutomaticMembers ?? source)
                 {
-                    if (!prefab || !prefab.TryGetComponent<Piece>(out var piece) || assignments.ContainsKey(GetPrefabName(prefab)) ||
-                        !tables[group.Source].Contains(prefab) || (group.AutomaticMembers == null && Category(prefab, piece) != category) ||
-                        (group.ImportCategory.HasValue && (piece.m_repairPiece || piece.m_removePiece))) continue;
+                    if (!prefab || !prefab.TryGetComponent<Piece>(out var piece) || assignments.ContainsKey(nameOf(prefab)!) ||
+                        (group.AutomaticMembers == null && Category(prefab, piece) != category) ||
+                        (group.ImportCategory.HasValue && (piece.m_repairPiece || piece.m_removePiece)) || !batch.Queue(prefab)) continue;
                     if (!sourceOnly || (!shared.Contains(prefab) && (group.AutomaticMembers == null || Category(prefab, piece) == category)))
                     {
                         var usage = projected.TryGetValue(prefab, out var prior) ? prior.Usage : OriginalLayoutUsage(prefab, piece);
                         projected[prefab] = (target, redundant != 0 ? (usage & ~redundant) | vanilla : usage);
                     }
-                    Move(prefab, group.Target, sourceOnly ? new[] { group.Source } : supported);
                 }
+                Move(batch, group.Target, sourceOnly ? new[] { group.Source } : supported);
             }
         }
 
         if (config.AutoMerge)
             ApplyGroups(new AutomaticHammerLayout(FindAutomaticHammerSources()).UnclaimedGroups(manual));
         ApplyGroups(ExpandImportCategories(manual, t => tables.TryGetValue(t, out var list) ? list : Enumerable.Empty<GameObject>(), Category, ResolveCategory, CategoryName));
-        foreach (var pair in assignments.OrderBy(a => a.Key, StringComparer.OrdinalIgnoreCase))
-        {
-            var prefab = ResolvePiecePrefab(pair.Key);
-            var target = ResolvePieceTable(pair.Value.PieceTable);
-            if (prefab && target) Move(prefab!, target!, supported);
-        }
+        foreach (var group in GroupPieceAssignments(assignments, nameOf, forRuntime: false))
+            Move(group.Batch, group.Target, supported);
 
         var layout = new HammerLayout();
         foreach (var table in supported)
@@ -130,7 +126,7 @@ internal static partial class PieceOverrideManager
             string name = GetFriendlyPieceTableName(table);
             if (name.Length == 0 || layout.Tools.ContainsKey(name)) continue;
             var list = tables[table];
-            if (removed.Count > 0) list.RemoveAll(p => p && removed.Contains(GetPrefabName(p)));
+            if (removed.Count > 0) list.RemoveAll(p => p && removed.Contains(nameOf(p)!));
             tags.AddReferenceTabs(layout.GetTool(name), list, projected);
         }
         return layout;
@@ -179,6 +175,7 @@ internal static partial class PieceOverrideManager
         retained.RemoveWhere(id => !ZNetScene.instance.GetPrefab(id));
         var pending = new List<(string Path, string? Before, string After)>();
         PieceCategoryConfiguration? selected = null;
+        string? selectedPayload = null;
         bool bothValid = true;
         foreach (bool merge in new[] { false, true })
         {
@@ -198,7 +195,11 @@ internal static partial class PieceOverrideManager
                 else layout.Reconcile(defaults, previous, original, sameRole, merge, retained);
                 string after = config.Layout.Serialize();
                 pending.Add((file, before, beforeRules != after || before == null ? LayoutHeader + after : before));
-                if (merge == DataForgePlugin.AutoMergeHammers) selected = config;
+                if (merge == DataForgePlugin.AutoMergeHammers)
+                {
+                    selected = config;
+                    selectedPayload = SerializePieceCategoryConfiguration(config, after);
+                }
             }
             catch (Exception ex)
             {
@@ -218,11 +219,11 @@ internal static partial class PieceOverrideManager
         // can be retried against the same prior catalog without losing additions.
         bool changed = bothValid && CommitLayoutFile(path, priorText, role +
             "# Original registered tools and tabs before automatic merging or manual edits.\n" + original.Serialize());
-        if (selected != null)
+        if (selected != null && selectedPayload != null)
         {
             LastAppliedPieceCategorySyncedPayload = null;
-            lock (StateLock) SetActivePieceCategoryConfiguration(selected);
-            PublishPieceCategoryPayload(SerializePieceCategoryConfiguration(selected));
+            lock (StateLock) SetActivePieceCategoryConfiguration(selected, selectedPayload);
+            PublishPieceCategoryPayload(selectedPayload);
         }
         return changed;
     }

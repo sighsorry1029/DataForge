@@ -24,7 +24,15 @@ dotnet run --project tests/DataForge.DomainChecks -c Debug -- bin/Debug/DataForg
 - `GameCompatibilityChecks` uses Mono.Cecil 0.11.6 under .NET 8. It resolves direct game method/field instructions, checks literal/static mismatches, and checks explicit class/method Harmony target signatures and argument/field/result injection. It reports dynamic optional-mod targets separately. It also contains the reproducible, source-hash-pinned ServerSync adaptation described in `Libs/ServerSync.README.md`.
 - `TranspilerChecks` uses .NET Framework 4.8 and the installed Harmony/Cecil pair. It reads original game IL symbolically and executes DataForge's two transpilers, checks the four craft calls, unchanged upgrader/refund calls, one capacity replacement, label preservation and replacement stack signatures including `cheated`/`pickedUp`/`dropIfFullInv`. It initializes the new cached reflection accessors against original game declarations. It does not execute emitted game code or fake Unity instances. The installed Harmony/MonoMod does not support this test under .NET 8; keep the separate net48 runner.
 
+## Compact reference exports
+
+DomainChecks counts serializer calls against the merged DLL. It covers repeated exports, forced regeneration, changes in all four domains, owner and row order, missing or edited YAML, and a damaged or unavailable cache.
+
+For a runtime check, start the same host or dedicated server twice with the same DLL and content. Compare the four compact references and their modification times. The hashes in `BepInEx/cache/DataForge` can be deleted safely. Change a registered recipe or remove a mod and check that the affected references update. Use `dataforge:refer all` to compare the automatic results with a forced export.
+
 ## Hammer layout
+
+LogicChecks covers name collisions, shared registrations, ordered moves and a group of 1,396 incoming pieces. It checks how often the list code asks for a name. Unity object lifetimes and category guards still need a world check.
 
 DomainChecks exercises the merged full-layout codec and catalog reconciliation, including invalid files, exact row order, deliberate omissions, custom rows, tool transfers and mod installation/removal.
 

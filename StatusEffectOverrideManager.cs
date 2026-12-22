@@ -2729,17 +2729,20 @@ internal static class StatusEffectOverrideManager
                     .ToList();
 
                 return GeneratedArtifactWriter.GeneratedHeader(DomainName, OverrideFileName, "full scaffold") +
-                       DataForgeReferenceSections.SerializeReferenceSections(
+                       DataForgeReferenceSections.Prepare(
                            fullEntries,
                            entry => entry.SortKey,
                            entry => DataForgeOwnerResolver.GetAssetOwnerName(entry.OwnerKey),
                            entry => entry.Entry,
-                           FullSerializer);
+                           FullSerializer).Serialize();
             },
             out error);
     }
 
     internal static bool TryRegenerateReferenceFile(out string path, out bool changed, out string error)
+        => TryWriteReference(true, out path, out changed, out error);
+
+    private static bool TryWriteReference(bool force, out string path, out bool changed, out string error)
     {
         path = Path.Combine(ConfigDirectory, ReferenceFileName);
         return GeneratedArtifactWriter.TryWriteReferenceIfReady(
@@ -2748,7 +2751,8 @@ internal static class StatusEffectOverrideManager
             OverrideFileName,
             CanBuildGeneratedArtifacts(),
             $"{DomainName} game data is not ready yet.",
-            BuildReferenceFileContent,
+            PrepareReference,
+            force,
             out changed,
             out error);
     }
@@ -2762,13 +2766,13 @@ internal static class StatusEffectOverrideManager
             return;
         }
 
-        if (!TryRegenerateReferenceFile(out _, out _, out string error))
+        if (!TryWriteReference(false, out _, out _, out string error))
         {
             DataForgePlugin.Log.LogWarning(error);
         }
     }
 
-    private static string? BuildReferenceFileContent()
+    private static DataForgeReferenceSections? PrepareReference()
     {
         EnsureConfigDirectoryAndDefaultOverride();
         CaptureAllBaselinesIfNeeded();
@@ -2777,11 +2781,6 @@ internal static class StatusEffectOverrideManager
             return null;
         }
 
-        return BuildReferenceArtifactContent();
-    }
-
-    private static string BuildReferenceArtifactContent()
-    {
         HashSet<string> currentEffects = GetCurrentStatusEffectNameSet();
         var referenceEntries = Baselines
             .Where(pair => currentEffects.Contains(pair.Key))
@@ -2789,7 +2788,7 @@ internal static class StatusEffectOverrideManager
             .OrderBy(entry => entry.Effect, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        return DataForgeReferenceSections.SerializeReferenceSections(
+        return DataForgeReferenceSections.Prepare(
             referenceEntries,
             entry => entry.Effect,
             entry => DataForgeOwnerResolver.GetAssetOwnerName(entry.Effect),

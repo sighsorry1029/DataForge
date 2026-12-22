@@ -2,6 +2,7 @@ using System;
 using System.Reflection;
 using System.Linq;
 using System.Collections;
+using System.IO;
 
 // Exercise the shipped serializer and plain managed data against original game types.
 // No Unity objects are created and no native/gameplay execution is simulated.
@@ -264,6 +265,80 @@ internal static class DomainChecks
         object kilnCopy = Read(Write(kiln), pieceEntry);
         IList conversions = (IList)Get(Get(kilnCopy, "Smelter")!, "Conversions")!;
         Assert((string)((IDictionary)conversions[0]!)["None"]! == "FrozenFuel", "Source-free smelter conversion lost during YAML round trip");
+        CheckReferenceCache();
         Console.WriteLine($"Domain checks passed: {checks} managed assertions (not Unity execution).");
+
+        void CheckReferenceCache()
+        {
+            MethodInfo save = mod.GetType("DataForge.ReferenceCache", true)!.GetMethod("Write", members)!;
+            string root = Directory.CreateTempSubdirectory("DataForge-ReferenceChecks-").FullName;
+            string path = Path.Combine(root, "check.reference.yml");
+            string receipt = Path.Combine(root, "DataForge", "check.reference.yml.sha256");
+            int calls = 0;
+            object Regular() => RecipeReference(Read("resources:\n- Upgrader6Weapon: 1", recipeDefinitionType), true);
+            object Upgrade() => RecipeReference(Read("resources:\n- upgrade: Upgrader6Weapon", recipeDefinitionType), true);
+            var rows = new (string Owner, object Entry)[] { ("Test", Regular()) };
+            bool Save(bool force = false, string? cache = null)
+            {
+                string Serialize()
+                {
+                    calls++;
+                    return string.Concat(rows.Select(row => "# " + row.Owner + "\n" + Write(row.Entry)));
+                }
+                return (bool)save.Invoke(null, new object[] { path, cache ?? root, force, "# test\n", rows, (Func<string>)Serialize })!;
+            }
+            try
+            {
+                Assert(Save() && calls == 1, "First compact export was skipped.");
+                rows[0] = ("Test", Regular());
+                Assert(!Save() && calls == 1, "Equal projected objects should skip YAML serialization.");
+                Assert(!Save(force: true) && calls == 2, "Manual export must serialize even on a hit.");
+                rows[0] = ("Test", Upgrade());
+                Assert(Save() && File.ReadAllText(path).Contains("upgrade: Upgrader6Weapon"), "Converter-only classification was ignored.");
+                rows[0] = ("Other owner", Upgrade());
+                Assert(Save(), "A changed section owner must invalidate the export.");
+                rows = new[] { ("Test", Regular()), ("Test", Upgrade()) };
+                Assert(Save(), "Added recipe was not exported.");
+                Array.Reverse(rows);
+                Assert(Save(), "Order-only change was ignored.");
+                rows = new[] { ("Test", Upgrade()) };
+                Assert(Save(), "Removed recipe remained in the reference.");
+                string expected = File.ReadAllText(path);
+                File.WriteAllText(path, expected.Replace("Upgrader6Weapon", "Upgrader7Weapon"));
+                Assert(Save() && File.ReadAllText(path) == expected, "A same-length file edit survived regeneration.");
+                File.Delete(path);
+                Assert(Save() && File.ReadAllText(path) == expected, "Deleted export was not restored.");
+                File.WriteAllText(receipt, "incomplete");
+                int before = calls;
+                Assert(!Save() && !Save() && calls == before + 1, "Damaged receipt did not recover in one generation.");
+                Assert(!Save(cache: path) && calls == before + 2, "Inaccessible cache blocked normal generation.");
+
+                object Project(string type, string yaml) => Read(yaml, mod.GetType("DataForge." + type, true)!);
+                rows = new[] { ("Test", Project("ItemOverrideManager+ItemReferenceEntry", "item: Axe\nprimaryAttack:\n  damageMultiplier: 1.1")) };
+                Assert(Save(), "Item reference missing.");
+                Get(rows[0].Entry, "PrimaryAttack")!.GetType().GetProperty("DamageMultiplier")!
+                    .SetValue(Get(rows[0].Entry, "PrimaryAttack"), 1.2f);
+                Assert(Save(), "Inherited primary attack field was ignored.");
+                rows = new[] { ("Test", Project("PieceOverrideManager+PieceReferenceEntry", "piece: kiln\nresources:\n- Coal: 3")) };
+                Assert(Save(), "Piece reference missing.");
+                ((IDictionary)((IList)Get(rows[0].Entry, "Resources")!)[0]!)["Coal"] = "4";
+                Assert(Save(), "Resource dictionary value was ignored.");
+                rows = new[] { ("Test", Project("StatusEffectOverrideManager+StatusEffectReferenceEntry", "effect: Test\nreact:\n  damagePerLevel:\n    frost: 1")) };
+                Assert(Save(), "Effect reference missing.");
+                object damagePerLevel = Get(Get(rows[0].Entry, "React")!, "DamagePerLevel")!;
+                damagePerLevel.GetType().GetProperty("Frost")!.SetValue(damagePerLevel, 2f);
+                Assert(Save(), "Nested effect damage was ignored.");
+                before = calls;
+                Assert(!Save() && calls == before, "Updated effect reference should be reusable.");
+            }
+            finally
+            {
+                File.Delete(path);
+                File.Delete(receipt);
+                string cache = Path.Combine(root, "DataForge");
+                if (Directory.Exists(cache)) Directory.Delete(cache);
+                Directory.Delete(root);
+            }
+        }
     }
 }

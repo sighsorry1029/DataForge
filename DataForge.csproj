@@ -170,6 +170,8 @@
         <Compile Include="PieceOverrideManager.cs"/>
         <Compile Include="HammerLayout.cs"/>
         <Compile Include="HammerLayoutFiles.cs"/>
+        <Compile Include="PieceMoveBatch.cs"/>
+        <Compile Include="ReferenceCache.cs"/>
         <Compile Include="HammerLayoutManager.cs"/>
         <Compile Include="HammerLayoutView.cs"/>
         <Compile Include="SearsCatalogCompatibility.cs"/>

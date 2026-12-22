@@ -74,7 +74,8 @@ internal static class GeneratedArtifactWriter
         string overrideFileName,
         bool isReady,
         string notReadyError,
-        Func<string?> buildContent,
+        Func<DataForgeReferenceSections?> prepare,
+        bool force,
         out bool changed,
         out string error)
     {
@@ -86,16 +87,15 @@ internal static class GeneratedArtifactWriter
 
         try
         {
-            string? content = buildContent();
-            if (content == null)
+            var document = prepare();
+            if (document == null)
             {
                 error = $"No {domainName} game data is available for the reference file.";
                 return false;
             }
 
-            changed = WriteTextIfChanged(
-                path,
-                GeneratedHeader(domainName, overrideFileName, "compact lookup") + content);
+            changed = ReferenceCache.Write(path, BepInEx.Paths.CachePath, force,
+                GeneratedHeader(domainName, overrideFileName, "compact lookup"), document.Entries, document.Serialize);
             error = "";
             return true;
         }

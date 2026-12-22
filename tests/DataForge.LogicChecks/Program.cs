@@ -12,6 +12,8 @@ internal static class Program
     private static void Main()
     {
         Run(nameof(AssetOwnerChecks), () => AssetOwnerChecks.Run(Assert));
+        Run(nameof(MovePiecesByName), MovePiecesByName);
+        Run(nameof(MoveLargeHammerGroup), MoveLargeHammerGroup);
         Run(nameof(ComfortContributionsAndPlacement), ComfortContributionsAndPlacement);
         Run(nameof(ChangeTrackerScopesChangedKeys), ChangeTrackerScopesChangedKeys);
         Run(nameof(ChangeTrackerHandlesLayeredEntries), ChangeTrackerHandlesLayeredEntries);
@@ -33,6 +35,45 @@ internal static class Program
         Run(nameof(IconManifestCountsSharedContentOnce), IconManifestCountsSharedContentOnce);
         Run(nameof(IconManifestEnforcesLimitsAndIdentity), IconManifestEnforcesLimitsAndIdentity);
         Console.WriteLine($"DataForge logic checks passed: {Passed}");
+    }
+
+    private static void MovePiecesByName()
+    {
+        string? Name(string p) => p == "destroyed" ? null : p.Split('/')[0];
+        var source = new List<string> { "gate/1", "keep", "Gate/2", "wall", "chair", "destroyed" };
+        var target = new List<string> { "bench", "Wall/old", "bench" };
+        var other = new List<string> { "destroyed", "GATE/shared", "keep" };
+        var group = new PieceMoveBatch<string>(Name, source);
+        Assert(!group.Queue("gate/absent"), "Source membership uses the actual object.");
+        Assert(group.Queue("chair") && group.Queue("gate/1") && group.Queue("wall"), "Queue original members.");
+        Assert(!group.Queue("Gate/2"), "A live source has lost every same-name registration.");
+        group.RemoveFrom(source, true);
+        group.AppendTo(target);
+        Assert(source.SequenceEqual(new[] { "keep" }), "Remove all matching aliases and invalid runtime entries.");
+        Assert(target.SequenceEqual(new[] { "bench", "Wall/old", "bench", "chair", "gate/1" }), "Keep target order and existing objects, append new names in move order.");
+        Assert(other.Count == 3, "Source-only moves leave shared registrations intact.");
+
+        var manual = new PieceMoveBatch<string>(Name);
+        Assert(manual.Queue("gate/1") && manual.Queue("Gate/2"), "A manual snapshot processes filters for both aliases.");
+        manual.RemoveFrom(target, true);
+        manual.RemoveFrom(other, false);
+        manual.AppendTo(source);
+        Assert(source.SequenceEqual(new[] { "keep", "gate/1" }) && target.Last() == "chair", "Later rules see the previous destination and keep the first moved object.");
+        Assert(other.SequenceEqual(new[] { "destroyed", "keep" }), "Projection drops matching aliases only.");
+    }
+
+    private static void MoveLargeHammerGroup()
+    {
+        var source = Enumerable.Range(0, 1396).Select(i => "mod" + i).ToList();
+        var target = Enumerable.Range(0, 968).Select(i => "base" + i).ToList();
+        var expected = target.Concat(source).ToArray();
+        int visits = 0;
+        var batch = new PieceMoveBatch<string>(p => { visits++; return p; }, source);
+        foreach (string p in source) batch.Queue(p);
+        batch.RemoveFrom(source, true);
+        batch.AppendTo(target);
+        Assert(source.Count == 0 && target.SequenceEqual(expected), "Large group preserves exact registration order.");
+        Assert(visits <= 4 * expected.Length, "Name lookups should scale with list size, not the product of list sizes.");
     }
 
     private static void ComfortContributionsAndPlacement()

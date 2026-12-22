@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.7
+
+- DataForge now moves pieces in batches when merging mod hammers or applying a layout. Your existing tab and piece order stays intact.
+- After the first world load, DataForge skips rebuilding each item, recipe, piece or effect reference file if its contents and the game data it lists are unchanged. Missing or edited references regenerate automatically. Run `dataforge:refer all` to force a refresh.
+- Reduced the time spent checking existing recipes when other mods update the recipe list.
+
 ## 1.4.6
 
 - **If you customized 2 - Misc**, set those options again after updating. Server settings moved to **2 - Gameplay** and personal Hammer settings moved to **3 - Build Panel**. Values from the old section do not carry over.
