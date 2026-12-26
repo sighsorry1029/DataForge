@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.8
+
+- The **Comfort** grid now remembers its own column count when resized with the mouse wheel in the embedded view. Other views keep their usual layout.
+- Fixed recipe and variant keys changing during startup and improved handling of recipes registered late by other mods.
+- Updated YamlDotNet to 18.1.2.
+
 ## 1.4.7
 
 - DataForge now moves pieces in batches when merging mod hammers or applying a layout. Your existing tab and piece order stays intact.

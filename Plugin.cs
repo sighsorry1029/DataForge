@@ -19,7 +19,7 @@ namespace DataForge;
 public class DataForgePlugin : BaseUnityPlugin
 {
     internal const string ModName = "DataForge";
-    internal const string ModVersion = "1.4.7";
+    internal const string ModVersion = "1.4.8";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
 
@@ -69,6 +69,7 @@ public class DataForgePlugin : BaseUnityPlugin
     internal static ConfigEntry<PanelButtonMode> PanelButtons = null!;
     internal static ConfigEntry<Toggle> PanelLocked = null!;
     internal static ConfigEntry<int> PieceColumns = null!;
+    internal static ConfigEntry<int> InsideComfortColumns = null!;
     internal static ConfigEntry<PieceScrollMode> PieceScroll = null!;
     internal static ConfigEntry<UnityEngine.Vector2> PanelPosition = null!;
     internal static ConfigEntry<UnityEngine.Vector2> PanelSizeOffset = null!;
@@ -282,6 +283,9 @@ public class DataForgePlugin : BaseUnityPlugin
         PanelLocked = HiddenPanelSetting("Panel Locked", Toggle.Off, "Keep the panel position and size fixed.");
         PieceColumns = HiddenPanelSetting("Piece Columns", 12, "Number of pieces per row.",
             new AcceptableValueRange<int>(BuildPanel.MinColumns, BuildPanel.MaxColumns));
+        InsideComfortColumns = HiddenPanelSetting("Inside Comfort Columns", 0,
+            "Columns with the Comfort panel inside the grid. 0 follows Piece Columns until adjusted with the wheel.",
+            new AcceptableValueRange<int>(0, BuildPanel.MaxColumns));
         PanelPosition = HiddenPanelSetting("Panel Position", UnityEngine.Vector2.zero, "Local offset from the original panel position.");
         PanelSizeOffset = HiddenPanelSetting("Panel Size Offset", UnityEngine.Vector2.zero, "Local offset from the original panel size.");
 

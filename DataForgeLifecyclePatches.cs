@@ -274,6 +274,9 @@ internal static class DataForgeGameStartPatch
         }
 
         DataForgeWorldLifecycle.MarkGameStarted();
+        DataForgeLifecycleStep.Run(
+            "pending recipe reference export",
+            RecipeOverrideManager.FlushStartupReference);
         __instance.StartCoroutine(PieceOverrideManager.FinishLayoutStartup(__instance));
         DataForgeLifecycleStep.Run(
             "localization game-start apply",

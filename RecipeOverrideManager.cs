@@ -70,6 +70,7 @@ internal static class RecipeOverrideManager
     private static DataForgeFileWatcher.DebouncedAction? ReloadDebouncer;
     private static bool ObjectDbReady;
     private static bool ZNetSceneReady;
+    private static bool StartupReferencePending;
     private static bool ApplyingConfiguration;
     private static int ActiveQualityBonusRecipeCount;
     private static bool RecipeLookupCacheDirty = true;
@@ -413,8 +414,29 @@ internal static class RecipeOverrideManager
             return;
         }
 
+        if (!DataForgeWorldLifecycle.IsGameStarted)
+        {
+            // Keep the first-seen definitions and variant keys as mods register
+            // recipes. ObjectDB.Awake exports the complete table after registration.
+            if (DataForgePlugin.UsesLocalAuthorityFiles && CanBuildGeneratedArtifacts())
+            {
+                StartupReferencePending = true;
+                CaptureAllBaselinesIfNeeded();
+            }
+            return;
+        }
+
         WriteReferenceArtifact();
         ApplyCurrentConfiguration();
+    }
+
+    internal static void FlushStartupReference()
+    {
+        // A mod may register more recipes after our ObjectDB.Awake postfix.
+        if (StartupReferencePending)
+        {
+            WriteReferenceArtifact();
+        }
     }
 
     private static bool ShouldSkipRemoteClientBaselineWork()
@@ -786,10 +808,13 @@ internal static class RecipeOverrideManager
             }
         }
 
+        // Only unbound slots can be reclaimed. Recheck Current as exact matches
+        // consume candidates before the deterministic replacement pass.
+        List<RecipeSlot> unbound = RecipeSlots.Values.Where(slot => slot.Current == null).ToList();
         foreach (Recipe recipe in newRecipes.ToList())
         {
             RecipeDefinition definition = definitions[recipe];
-            List<RecipeSlot> exact = RecipeSlots.Values
+            List<RecipeSlot> exact = unbound
                 .Where(slot =>
                     slot.Current == null &&
                     RecipeStemEquals(slot, recipe.name, definition.Item) &&
@@ -808,11 +833,11 @@ internal static class RecipeOverrideManager
                      .GroupBy(recipe => BuildRecipeStem(recipe.name, definitions[recipe].Item), StringComparer.OrdinalIgnoreCase)
                      .ToList())
         {
+            // GroupBy retains ObjectDB order and LINQ ordering is stable for ties.
             List<Recipe> replacements = group
                 .OrderBy(recipe => fingerprints[recipe], StringComparer.Ordinal)
-                .ThenBy(recipe => currentRecipes.FindIndex(current => ReferenceEquals(current, recipe)))
                 .ToList();
-            List<RecipeSlot> stale = RecipeSlots.Values
+            List<RecipeSlot> stale = unbound
                 .Where(slot => slot.Current == null && BuildRecipeStem(slot.OriginalName, slot.ItemName)
                     .Equals(group.Key, StringComparison.OrdinalIgnoreCase))
                 .OrderBy(slot => slot.BaselineFingerprint, StringComparer.Ordinal)
@@ -850,7 +875,7 @@ internal static class RecipeOverrideManager
             RuntimeAppliedRecipeSlots.Remove(stale);
         }
 
-        int added = AddNewRecipeSlots(newRecipes, definitions, fingerprints, currentRecipes);
+        int added = AddNewRecipeSlots(newRecipes, definitions, fingerprints);
         InvalidateRecipeLookupCache();
 
         return added;
@@ -859,9 +884,16 @@ internal static class RecipeOverrideManager
     private static int AddNewRecipeSlots(
         List<Recipe> recipes,
         Dictionary<Recipe, RecipeDefinition> definitions,
-        Dictionary<Recipe, string> fingerprints,
-        List<Recipe> sourceOrder)
+        Dictionary<Recipe, string> fingerprints)
     {
+        if (recipes.Count == 0)
+        {
+            return 0;
+        }
+
+        // Each item is processed once. Earlier groups can occupy a public key
+        // (e.g. a variant name), so only retain slots still mapped to that key.
+        var slotsByItem = RecipeSlots.Values.ToLookup(slot => slot.ItemName, StringComparer.OrdinalIgnoreCase);
         int added = 0;
         foreach (IGrouping<string, Recipe> group in recipes
                      .GroupBy(recipe => definitions[recipe].Item?.Trim() ?? "", StringComparer.OrdinalIgnoreCase))
@@ -876,10 +908,9 @@ internal static class RecipeOverrideManager
                 }))
                 .ThenBy(recipe => ToRecipeKey(recipe.name ?? ""), StringComparer.OrdinalIgnoreCase)
                 .ThenBy(recipe => fingerprints[recipe], StringComparer.Ordinal)
-                .ThenBy(recipe => sourceOrder.FindIndex(current => ReferenceEquals(current, recipe)))
                 .ToList();
-            List<RecipeSlot> existing = RecipeSlots.Values
-                .Where(slot => slot.ItemName.Equals(itemName, StringComparison.OrdinalIgnoreCase))
+            List<RecipeSlot> existing = slotsByItem[itemName]
+                .Where(slot => RecipeSlots.TryGetValue(slot.PublicKey, out var live) && ReferenceEquals(slot, live))
                 .ToList();
 
             if (itemName.Length > 0 && existing.Count == 0 && ordered.Count == 1)
@@ -909,8 +940,7 @@ internal static class RecipeOverrideManager
             }
 
             HashSet<int> assignedIndices = new(
-                RecipeSlots.Values
-                    .Where(slot => slot.ItemName.Equals(itemName, StringComparison.OrdinalIgnoreCase))
+                existing
                     .Select(slot => TryGetVariantIndex(slot.PublicKey, out int index) ? index : 0)
                     .Where(index => index > 0));
             List<Recipe> unassigned = new();
@@ -1102,7 +1132,11 @@ internal static class RecipeOverrideManager
 
                 try
                 {
-                    slot.LastAppliedFingerprint = BuildRecipeFingerprint(recipe.name, RecipeDefinition.From(recipe));
+                    string name = recipe.name;
+                    RecipeDefinition current = RecipeDefinition.From(recipe);
+                    slot.LastAppliedFingerprint = current.MatchesCapturedState(name, slot.OriginalName, slot.Baseline)
+                        ? slot.BaselineFingerprint
+                        : BuildRecipeFingerprint(name, current);
                 }
                 catch (Exception ex)
                 {
@@ -1167,6 +1201,7 @@ internal static class RecipeOverrideManager
             {
                 ObjectDbReady = false;
                 ZNetSceneReady = false;
+                StartupReferencePending = false;
                 RuntimeAppliedRecipeSlots.Clear();
                 ObservedRecipeObjects.Clear();
                 ClearActiveQualityBonuses();
@@ -2103,7 +2138,11 @@ internal static class RecipeOverrideManager
             return;
         }
 
-        if (!TryWriteReference(false, out _, out _, out string error))
+        if (TryWriteReference(false, out _, out _, out string error))
+        {
+            StartupReferencePending = false;
+        }
+        else
         {
             DataForgePlugin.Log.LogWarning(error);
         }
@@ -2482,6 +2521,36 @@ internal static class RecipeOverrideManager
         public bool? NoCraftOnlyUpgrade { get; set; }
         public List<RequirementDefinition>? Resources { get; set; }
         public List<QualityBonusDefinition>? QualityBonus { get; set; }
+
+        // Always recapture the live fields. Only skip YAML serialization and hashing
+        // when every input is identical to the already fingerprinted runtime baseline.
+        internal bool MatchesCapturedState(string? name, string originalName, RecipeDefinition baseline)
+        {
+            if (name != originalName || Item != baseline.Item || Amount != baseline.Amount ||
+                CraftingStation != baseline.CraftingStation || MinStationLevel != baseline.MinStationLevel ||
+                RequireOnlyOneIngredient != baseline.RequireOnlyOneIngredient ||
+                ListSortWeight != baseline.ListSortWeight || NoCraftOnlyUpgrade != baseline.NoCraftOnlyUpgrade ||
+                QualityBonus != null || baseline.QualityBonus != null ||
+                Resources == null || baseline.Resources == null || Resources.Count != baseline.Resources.Count)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < Resources.Count; i++)
+            {
+                RequirementDefinition current = Resources[i];
+                RequirementDefinition previous = baseline.Resources[i];
+                if (current.Item != previous.Item || current.Amount != previous.Amount ||
+                    current.AmountPerLevel != previous.AmountPerLevel || current.ExactQuality != previous.ExactQuality ||
+                    current.UpgradeResource != previous.UpgradeResource || current.Recover != previous.Recover ||
+                    current.ExtraAmountOnlyOneIngredient != previous.ExtraAmountOnlyOneIngredient)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
 
         internal static RecipeDefinition From(RecipeEntry entry)
         {

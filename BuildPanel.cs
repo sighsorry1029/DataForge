@@ -43,6 +43,7 @@ internal sealed partial class BuildPanel : MonoBehaviour
     private bool reservedScrollbar;
     private Vector2 originalViewportOffset;
     private TextMeshProUGUI valueLabel = null!;
+    private BuildPanelColumnWheel columnWheel = null!;
     private readonly List<GameObject> moveSurfaces = new(3);
     private Button resetButton = null!;
     private Selectable resizeHandle = null!;
@@ -208,10 +209,9 @@ internal sealed partial class BuildPanel : MonoBehaviour
             UpdateHandles();
             Reflow(true, true);
         }
-        else if (setting == PieceColumns)
+        else if (setting == PieceColumns || setting == InsideComfortColumns)
         {
-            SetColumns(PieceColumns.Value);
-            Reflow(false, true);
+            if (columns != columnWheel.Value) Reflow(false, true);
         }
         else if (setting == PieceScroll) UpdateScrollDistance();
         else if (setting == PanelPosition || setting == PanelSizeOffset) ReadSettings();
@@ -295,14 +295,7 @@ internal sealed partial class BuildPanel : MonoBehaviour
     {
         ApplyGeometry(basePosition + PanelPosition.Value, baseSize + PanelSizeOffset.Value);
         UpdateHandles();
-        SetColumns(PieceColumns.Value);
         Reflow(true, true);
-    }
-
-    private void SetColumns(int value)
-    {
-        columns = value;
-        valueLabel.SetText("{0}", columns);
     }
 
     internal void BeginDrag(PointerEventData e, BuildPanelDrag source)
@@ -421,6 +414,13 @@ internal sealed partial class BuildPanel : MonoBehaviour
 
     private void Reflow(bool viewportChanged, bool navigation)
     {
+        // Only the embedded breakdown reserves part of the grid's width.
+        columnWheel.Select(comfortRight.HasValue ? InsideComfortColumns : PieceColumns);
+        if (columns != columnWheel.Value)
+        {
+            columns = columnWheel.Value;
+            valueLabel.SetText("{0}", columns);
+        }
         if (viewportChanged)
         {
             Canvas.ForceUpdateCanvases();
@@ -597,7 +597,8 @@ internal sealed partial class BuildPanel : MonoBehaviour
 
         var wheel = Child(right, "DataForgePieceColumns", Vector2.zero, Vector2.up, Vector2.zero, new(ColumnButtonWidth,0));
         StyleButton<Selectable>(wheel);
-        wheel.gameObject.AddComponent<BuildPanelColumnWheel>().Appearance = rightButtons;
+        columnWheel = wheel.gameObject.AddComponent<BuildPanelColumnWheel>();
+        columnWheel.Appearance = rightButtons;
         if (!AddHintIcon(wheel, "mousew_icon", "Wheel", new(7,6), new(29-ColumnButtonWidth,-6)))
             Label(wheel, "Wheel", Vector2.zero, new(-37,0), 19f).text = "↕";
         valueLabel = Label(wheel, "Columns", new(28,0), new(-5,0), 20f);
@@ -723,7 +724,17 @@ internal sealed class BuildPanelLockIcon : MaskableGraphic
 internal sealed class BuildPanelColumnWheel : MonoBehaviour, IScrollHandler, IPointerExitHandler
 {
     internal CanvasGroup Appearance = null!;
+    private ConfigEntry<int> target = PieceColumns;
     private float remainder;
+
+    internal int Value => target.Value >= BuildPanel.MinColumns ? target.Value : PieceColumns.Value;
+
+    internal void Select(ConfigEntry<int> setting)
+    {
+        if (target == setting) return;
+        target = setting;
+        remainder = 0f;
+    }
 
     public void OnScroll(PointerEventData e)
     {
@@ -732,7 +743,7 @@ internal sealed class BuildPanelColumnWheel : MonoBehaviour, IScrollHandler, IPo
         float ticks = module ? module.ConvertPointerEventScrollDeltaToTicks(e.scrollDelta).y : e.scrollDelta.y;
         e.Use();
         if (float.IsNaN(ticks) || float.IsInfinity(ticks)) return;
-        var current = PieceColumns.Value;
+        int current = Value;
         if ((ticks > 0f && current == BuildPanel.MaxColumns) || (ticks < 0f && current == BuildPanel.MinColumns))
         {
             remainder = 0f;
@@ -743,7 +754,7 @@ internal sealed class BuildPanelColumnWheel : MonoBehaviour, IScrollHandler, IPo
         if (steps == 0) return;
         int next = Mathf.Clamp(current + steps, BuildPanel.MinColumns, BuildPanel.MaxColumns);
         remainder = next == BuildPanel.MinColumns || next == BuildPanel.MaxColumns ? 0f : remainder - steps;
-        PieceColumns.Value = next;
+        target.Value = next;
     }
 
     public void OnPointerExit(PointerEventData e) => remainder = 0f;

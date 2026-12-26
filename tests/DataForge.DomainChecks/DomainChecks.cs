@@ -128,6 +128,33 @@ internal static class DomainChecks
             "- SwordNiedhogg: 0\n- FlametalNew: 6, 6\n- GemstoneRed: 0, 1\n- upgrade: Upgrader6Weapon\n" +
             "- Wood: 1\n- SurtlingCore: 1, 0, 2\n- Wood: 1, 10\n- Upgrader6Weapon: 0", recipeDefinitionType);
         string baselineYaml = Write(recipeBaseline);
+        MethodInfo matches = recipeDefinitionType.GetMethod("MatchesCapturedState", members)!;
+        bool MatchesBaseline(object snapshot, string name = "Recipe_Sword") =>
+            (bool)matches.Invoke(snapshot, new[] { name, "Recipe_Sword", recipeBaseline })!;
+        object snapshot = Read(baselineYaml, recipeDefinitionType);
+        Assert(MatchesBaseline(snapshot), "An independently recaptured recipe missed the baseline fingerprint");
+        Assert(!MatchesBaseline(snapshot, "Recipe_sword"), "Recipe rename reused the baseline fingerprint");
+        IList snapshotResources = (IList)Get(snapshot, "Resources")!;
+        // Change one field at a time, including metadata the YAML shorthand omits.
+        // New runtime fields must also be considered before reusing a fingerprint.
+        foreach (object target in new[] { snapshot, snapshotResources[1]! })
+        {
+            foreach (PropertyInfo property in target.GetType().GetProperties(members))
+            {
+                object? originalValue = property.GetValue(target);
+                Type type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+                object next = type == typeof(string) ? "changed" :
+                    type == typeof(int) ? (int)(originalValue ?? 0) + 1 :
+                    type == typeof(bool) ? !Equals(originalValue, true) :
+                    Activator.CreateInstance(type)!;
+                property.SetValue(target, next);
+                Assert(!MatchesBaseline(snapshot), "Changed " + property.Name + " reused the baseline fingerprint");
+                property.SetValue(target, originalValue);
+            }
+        }
+        (snapshotResources[0], snapshotResources[1]) = (snapshotResources[1], snapshotResources[0]);
+        Assert(!MatchesBaseline(snapshot), "Reordered ingredients reused the baseline fingerprint");
+        Assert(MatchesBaseline(Read(baselineYaml, recipeDefinitionType)), "Changed snapshot affected the baseline");
         object recipeReference = RecipeReference(recipeBaseline, true);
         string referenceYaml = Write(recipeReference);
         Assert(referenceYaml.Contains("upgrade: Upgrader6Weapon") && !referenceYaml.Contains("upgradeResource:"),

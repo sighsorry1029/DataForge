@@ -76,7 +76,7 @@ Orange numbers show each piece's value. Green **+N** estimates the extra comfort
 The three comfort settings in **3 - Build Panel** work independently and leave your layout files unchanged.
 
 - **Comfort Tab** places the category below **Show All** (**Top**, default) or at the end of the list (**Bottom**). **Off** hides the category and its panel.
-- **Comfort Panel** defaults to **Inside**. The grid keeps its column count and uses smaller icons to make room. Choose **Outside** for a translucent panel to the right of the menu with the usual icon size. You can switch while the tab is open.
+- **Comfort Panel** defaults to **Inside**. Open **Comfort** and scroll over the column count to save a separate count for this narrower grid. It follows your usual count until you adjust it. **Outside** shows a translucent panel to the right and shares the column count with other categories.
 - **Show Comfort In Hammer** controls the numbers and group highlights on build icons. You can keep the Comfort tab open with these turned off.
 
 ## Gameplay settings
